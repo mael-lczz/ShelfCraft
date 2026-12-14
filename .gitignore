@@ -1,0 +1,11 @@
+/target/
+/dist/
+.DS_Store
+
+# Notes de travail, jamais publiées
+/prompt.md
+/V*.md
+/IDEES.md
+
+# Photos de test, jamais publiées
+/photos-test/
