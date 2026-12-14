@@ -28,6 +28,8 @@ CREATE INDEX photos_folder ON photos(folder);
 pub enum OpenError {
     /// Catalogue d'une version plus récente de l'app : il n'est pas touché.
     Newer(i64),
+    /// Une autre fenêtre de ShelfCraft l'utilise déjà.
+    Busy,
     Other(String),
 }
 
@@ -35,6 +37,7 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::Newer(_) => f.write_str(tr("Ce catalogue vient d'une version plus récente de ShelfCraft. Il n'a pas été modifié : mets l'app à jour pour l'ouvrir.")),
+            OpenError::Busy => f.write_str(tr("ShelfCraft est déjà ouvert, et un seul programme à la fois peut utiliser le catalogue.")),
             OpenError::Other(e) => f.write_str(&shelfcraft_core::tf!("Le catalogue n'a pas pu s'ouvrir : {e}", e = e)),
         }
     }

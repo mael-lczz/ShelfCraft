@@ -1,0 +1,385 @@
+//! Commandes, libellés, raccourcis et arbre des menus (partagé par le menu natif et la fenêtre).
+
+use egui::{Key, KeyboardShortcut, Modifiers};
+use shelfcraft_core::{Flag, Label, Lang, SortKey, tf, tr};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cmd {
+    AddFolder,
+    Rescan,
+    SaveMetadata,
+    Reveal,
+    ForgetMissing,
+    Settings,
+    Quit,
+    Undo,
+    Redo,
+    SelectAll,
+    Deselect,
+    Flag(Flag),
+    Rating(u8),
+    Label(Option<Label>),
+    RotateLeft,
+    RotateRight,
+    Keywords,
+    AutoAdvance,
+    Grid,
+    Loupe,
+    FullScreen,
+    Zoom,
+    Bigger,
+    Smaller,
+    Search,
+    ClearFilters,
+    FilterBar,
+    LeftPanel,
+    RightPanel,
+    Filmstrip,
+    Overlays,
+    Sort(SortKey),
+    SortReverse,
+    Shortcuts,
+    Agents,
+    About,
+}
+
+pub enum Entry {
+    Item { label: String, cmd: Cmd, checked: Option<bool> },
+    Sub(String, Vec<Entry>),
+    Sep,
+}
+
+const CMD: Modifiers = Modifiers::COMMAND;
+const CMD_SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: true };
+
+thread_local! {
+    /// Raccourcis modifiés par l'utilisateur (fil de l'interface).
+    static CUSTOM: RefCell<HashMap<String, Option<KeyboardShortcut>>> = RefCell::default();
+    static REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Nom stable d'une commande dans les réglages.
+pub fn id(cmd: &Cmd) -> String {
+    format!("{cmd:?}")
+}
+
+pub fn set_custom(list: &BTreeMap<String, String>) {
+    CUSTOM.with_borrow_mut(|c| *c = list.iter().map(|(k, v)| (k.clone(), read_shortcut(v))).collect());
+    REVISION.set(REVISION.get() + 1);
+}
+
+/// « Cmd+Shift+S ».
+pub fn write_shortcut(s: &KeyboardShortcut) -> String {
+    let m = s.modifiers;
+    format!("{}{}{}{}", if m.command { "Cmd+" } else { "" }, if m.alt { "Alt+" } else { "" }, if m.shift { "Shift+" } else { "" }, s.logical_key.name())
+}
+
+pub fn read_shortcut(t: &str) -> Option<KeyboardShortcut> {
+    let mut m = Modifiers::NONE;
+    let mut rest = t;
+    loop {
+        rest = if let Some(r) = rest.strip_prefix("Cmd+") {
+            m.command = true;
+            r
+        } else if let Some(r) = rest.strip_prefix("Alt+") {
+            m.alt = true;
+            r
+        } else if let Some(r) = rest.strip_prefix("Shift+") {
+            m.shift = true;
+            r
+        } else {
+            return Key::from_name(rest).map(|k| KeyboardShortcut::new(m, k));
+        };
+    }
+}
+
+/// Touches que l'interface garde pour elle.
+pub fn reserved(s: &KeyboardShortcut) -> bool {
+    use Key::*;
+    let plain = !s.modifiers.command && !s.modifiers.alt;
+    let k = s.logical_key;
+    plain && matches!(k, Escape | Enter | Tab | Space | Delete | Backspace | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Home | End)
+        || s.modifiers.command && !s.modifiers.alt && matches!(k, C | X | V)
+        || s.modifiers.command && matches!(k, Enter | Tab | Escape | Space)
+}
+
+/// Utilisable pendant la saisie d'un texte.
+pub fn works_while_typing(s: &KeyboardShortcut) -> bool {
+    s.modifiers.command || matches!(s.logical_key.name().strip_prefix('F'), Some(n) if n.parse::<u8>().is_ok())
+}
+
+fn is_digit(k: Key) -> bool {
+    use Key::*;
+    matches!(k, Num0 | Num1 | Num2 | Num3 | Num4 | Num5 | Num6 | Num7 | Num8 | Num9)
+}
+
+/// Chiffres et crochets comptent par leur place sur le clavier : sur un AZERTY, la touche « 3 »
+/// donne un guillemet, et les crochets sont inaccessibles avec ⌘.
+pub fn place(key: Key, physical: Option<Key>) -> Key {
+    physical.filter(|p| is_digit(*p) || matches!(p, Key::OpenBracket | Key::CloseBracket)).unwrap_or(key)
+}
+
+/// Cette frappe est-elle ce raccourci ?
+pub fn hit(s: &KeyboardShortcut, key: Key, physical: Option<Key>, m: Modifiers) -> bool {
+    let k = place(key, physical);
+    let same = k == s.logical_key || s.logical_key == Key::Plus && k == Key::Equals;
+    // Maj ne change rien aux chiffres, ni à « + », qui en a besoin sur certains claviers.
+    let free = is_digit(k) || s.logical_key == Key::Plus;
+    same && m.command == s.modifiers.command && m.alt == s.modifiers.alt && (free || m.shift == s.modifiers.shift) && (m.command || !m.ctrl)
+}
+
+/// Raccourci en vigueur.
+pub fn shortcut(cmd: &Cmd) -> Option<KeyboardShortcut> {
+    CUSTOM.with_borrow(|c| if c.is_empty() { None } else { c.get(&id(cmd)).copied() }).unwrap_or_else(|| default_shortcut(cmd))
+}
+
+/// Commande, autre que `but`, qui utilise ce raccourci.
+pub fn owner(s: &KeyboardShortcut, but: &Cmd) -> Option<Cmd> {
+    bindable().into_iter().find(|c| c != but && shortcut(c).as_ref() == Some(s))
+}
+
+/// Raccourcis de Lightroom Classic.
+pub fn default_shortcut(cmd: &Cmd) -> Option<KeyboardShortcut> {
+    const DIGITS: [Key; 10] = [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+    const NO: Modifiers = Modifiers::NONE;
+    let (m, k) = match cmd {
+        Cmd::AddFolder => (CMD, Key::O),
+        Cmd::SaveMetadata => (CMD, Key::S),
+        Cmd::Reveal => (CMD, Key::R),
+        Cmd::Settings => (CMD, Key::Comma),
+        Cmd::Quit => (CMD, Key::Q),
+        Cmd::Undo => (CMD, Key::Z),
+        Cmd::Redo => (CMD_SHIFT, Key::Z),
+        Cmd::SelectAll => (CMD, Key::A),
+        Cmd::Deselect => (CMD, Key::D),
+        Cmd::Flag(Flag::Pick) => (NO, Key::P),
+        Cmd::Flag(Flag::Reject) => (NO, Key::X),
+        Cmd::Flag(Flag::None) => (NO, Key::U),
+        Cmd::Rating(n @ 0..=5) => (NO, DIGITS[*n as usize]),
+        Cmd::Label(Some(Label::Red)) => (NO, Key::Num6),
+        Cmd::Label(Some(Label::Yellow)) => (NO, Key::Num7),
+        Cmd::Label(Some(Label::Green)) => (NO, Key::Num8),
+        Cmd::Label(Some(Label::Blue)) => (NO, Key::Num9),
+        Cmd::RotateLeft => (CMD, Key::OpenBracket),
+        Cmd::RotateRight => (CMD, Key::CloseBracket),
+        Cmd::Keywords => (CMD, Key::K),
+        Cmd::Grid => (NO, Key::G),
+        Cmd::Loupe => (NO, Key::E),
+        Cmd::FullScreen => (NO, Key::F),
+        Cmd::Zoom => (NO, Key::Z),
+        Cmd::Bigger => (NO, Key::Plus),
+        Cmd::Smaller => (NO, Key::Minus),
+        Cmd::Search => (CMD, Key::F),
+        Cmd::FilterBar => (CMD, Key::L),
+        Cmd::Overlays => (NO, Key::I),
+        Cmd::Filmstrip => (NO, Key::F6),
+        Cmd::LeftPanel => (NO, Key::F7),
+        Cmd::RightPanel => (NO, Key::F8),
+        _ => return None,
+    };
+    Some(KeyboardShortcut::new(m, k))
+}
+
+pub fn shortcut_text(cmd: &Cmd) -> String {
+    shortcut(cmd).map(|s| keys_text(&s)).unwrap_or_default()
+}
+
+pub fn keys_text(s: &KeyboardShortcut) -> String {
+    let m = s.modifiers;
+    let key = match s.logical_key {
+        Key::ArrowUp => "↑",
+        Key::ArrowDown => "↓",
+        Key::Plus => "+",
+        Key::Minus => "-",
+        Key::Comma => ",",
+        Key::Backslash => "\\",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        k => k.name(),
+    };
+    if cfg!(target_os = "macos") {
+        format!("{}{}{}{key}", if m.alt { "⌥" } else { "" }, if m.shift { "⇧" } else { "" }, if m.command { "⌘" } else { "" })
+    } else {
+        format!("{}{}{}{key}", if m.command { "Ctrl+" } else { "" }, if m.alt { "Alt+" } else { "" }, if m.shift { tr("Maj+") } else { "" })
+    }
+}
+
+/// Toutes les commandes auxquelles on peut donner un raccourci.
+pub fn bindable() -> Vec<Cmd> {
+    use Cmd::*;
+    let mut v = vec![Flag(shelfcraft_core::Flag::Pick), Flag(shelfcraft_core::Flag::Reject), Flag(shelfcraft_core::Flag::None)];
+    v.extend((0..=5).map(Rating));
+    v.extend(shelfcraft_core::Label::ALL.map(|l| Label(Some(l))));
+    v.extend([Label(None), RotateLeft, RotateRight, Keywords, AutoAdvance, Grid, Loupe, FullScreen, Zoom, Bigger, Smaller, Search, ClearFilters, FilterBar, LeftPanel, RightPanel, Filmstrip, Overlays]);
+    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
+    v.extend(SortKey::ALL.map(Sort));
+    v.push(SortReverse);
+    v
+}
+
+pub fn label(cmd: &Cmd) -> String {
+    match cmd {
+        Cmd::AddFolder => tr("Ajouter un dossier…"),
+        Cmd::Rescan => tr("Actualiser les dossiers"),
+        Cmd::SaveMetadata => tr("Enregistrer les métadonnées"),
+        Cmd::Reveal => tr("Montrer dans le Finder"),
+        Cmd::ForgetMissing => tr("Oublier les photos manquantes…"),
+        Cmd::Settings => tr("Préférences…"),
+        Cmd::Quit => tr("Quitter ShelfCraft"),
+        Cmd::Undo => tr("Annuler##défaire"),
+        Cmd::Redo => tr("Rétablir"),
+        Cmd::SelectAll => tr("Tout sélectionner"),
+        Cmd::Deselect => tr("Désélectionner"),
+        Cmd::Flag(Flag::Pick) => tr("Retenir"),
+        Cmd::Flag(Flag::Reject) => tr("Rejeter"),
+        Cmd::Flag(Flag::None) => tr("Retirer le drapeau"),
+        Cmd::Rating(0) => tr("Aucune étoile"),
+        Cmd::Rating(n) => return shelfcraft_core::tn!(*n as usize, "{n} étoile", "{n} étoiles"),
+        Cmd::Label(Some(l)) => return tf!("Couleur : {nom}", nom = l.name()),
+        Cmd::Label(None) => tr("Retirer la couleur"),
+        Cmd::RotateLeft => tr("Pivoter à gauche"),
+        Cmd::RotateRight => tr("Pivoter à droite"),
+        Cmd::Keywords => tr("Ajouter des mots-clés"),
+        Cmd::AutoAdvance => tr("Avance automatique"),
+        Cmd::Grid => tr("Grille"),
+        Cmd::Loupe => tr("Loupe"),
+        Cmd::FullScreen => tr("Plein écran"),
+        Cmd::Zoom => tr("Zoom ajusté / 100 %"),
+        Cmd::Bigger => tr("Agrandir les vignettes"),
+        Cmd::Smaller => tr("Réduire les vignettes"),
+        Cmd::Search => tr("Rechercher par nom"),
+        Cmd::ClearFilters => tr("Effacer les filtres"),
+        Cmd::FilterBar => tr("Barre de filtres"),
+        Cmd::LeftPanel => tr("Panneau des dossiers"),
+        Cmd::RightPanel => tr("Panneau des informations"),
+        Cmd::Filmstrip => tr("Pellicule"),
+        Cmd::Overlays => tr("Infos sur les photos"),
+        Cmd::Sort(k) => return tf!("Trier par {critère}", critère = k.name().to_lowercase()),
+        Cmd::SortReverse => tr("Inverser le tri"),
+        Cmd::Shortcuts => tr("Raccourcis clavier…"),
+        Cmd::Agents => tr("Agents IA…"),
+        Cmd::About => tr("À propos de ShelfCraft"),
+    }
+    .into()
+}
+
+/// Ce dont les menus dépendent ; le menu natif est reconstruit quand cela change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuState {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+    pub sort: shelfcraft_core::Sort,
+    pub filter_bar: bool,
+    pub left: bool,
+    pub right: bool,
+    pub filmstrip: bool,
+    pub overlays: bool,
+    pub auto_advance: bool,
+    pub lang: Lang,
+    /// Change avec les raccourcis.
+    pub keys: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Top {
+    File,
+    Edit,
+    Photo,
+    View,
+    Window,
+    Help,
+}
+
+pub fn revision() -> u64 {
+    REVISION.get()
+}
+
+pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
+    use Entry::Sep;
+    let i = |cmd: Cmd| Entry::Item { label: label(&cmd), cmd, checked: None };
+    let chk = |cmd: Cmd, on: bool| Entry::Item { label: label(&cmd), cmd, checked: Some(on) };
+    let step = |cmd: Cmd, what: &Option<String>| Entry::Item { label: what.as_ref().map_or_else(|| label(&cmd), |w| format!("{} : {w}", label(&cmd))), cmd, checked: None };
+    let mut sort: Vec<Entry> = SortKey::ALL.map(|k| Entry::Item { label: k.name().into(), cmd: Cmd::Sort(k), checked: Some(st.sort.key == k) }).into();
+    sort.extend([Sep, chk(Cmd::SortReverse, st.sort.descending)]);
+    vec![
+        (Top::File, tr("Fichier"), vec![i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
+        (Top::Edit, tr("Édition"), vec![step(Cmd::Undo, &st.undo), step(Cmd::Redo, &st.redo), Sep, i(Cmd::SelectAll), i(Cmd::Deselect), Sep, i(Cmd::Search)]),
+        (
+            Top::Photo,
+            tr("Photo"),
+            vec![
+                i(Cmd::Flag(Flag::Pick)),
+                i(Cmd::Flag(Flag::Reject)),
+                i(Cmd::Flag(Flag::None)),
+                Sep,
+                Entry::Sub(tr("Note").into(), (0..=5).rev().map(|n| i(Cmd::Rating(n))).collect()),
+                Entry::Sub(tr("Couleur").into(), Label::ALL.into_iter().map(Some).chain([None]).map(|l| i(Cmd::Label(l))).collect()),
+                Sep,
+                i(Cmd::RotateLeft),
+                i(Cmd::RotateRight),
+                Sep,
+                i(Cmd::Keywords),
+                Sep,
+                chk(Cmd::AutoAdvance, st.auto_advance),
+            ],
+        ),
+        (
+            Top::View,
+            tr("Affichage"),
+            vec![
+                i(Cmd::Grid),
+                i(Cmd::Loupe),
+                i(Cmd::FullScreen),
+                i(Cmd::Zoom),
+                Sep,
+                Entry::Sub(tr("Trier par").into(), sort),
+                i(Cmd::Bigger),
+                i(Cmd::Smaller),
+                Sep,
+                chk(Cmd::FilterBar, st.filter_bar),
+                i(Cmd::ClearFilters),
+                Sep,
+                chk(Cmd::LeftPanel, st.left),
+                chk(Cmd::RightPanel, st.right),
+                chk(Cmd::Filmstrip, st.filmstrip),
+                chk(Cmd::Overlays, st.overlays),
+            ],
+        ),
+        (Top::Window, tr("Fenêtre"), vec![]),
+        (Top::Help, tr("Aide"), vec![i(Cmd::Shortcuts), i(Cmd::Agents)]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raccourcis_uniques_et_relus() {
+        set_custom(&Default::default());
+        let all = bindable();
+        for (k, c) in all.iter().enumerate() {
+            let Some(s) = shortcut(c) else { continue };
+            assert_eq!(read_shortcut(&write_shortcut(&s)), Some(s));
+            assert!(!reserved(&s), "{c:?}");
+            assert!(all[k + 1..].iter().all(|o| shortcut(o) != Some(s)), "{c:?} en double");
+        }
+    }
+
+    #[test]
+    fn clavier_azerty() {
+        let s = |c| default_shortcut(&c).unwrap();
+        // La touche « 3 » d'un AZERTY, sans Maj, donne un guillemet.
+        assert!(hit(&s(Cmd::Rating(3)), Key::Quote, Some(Key::Num3), Modifiers::NONE));
+        // « ! » sur la touche 8.
+        assert!(hit(&s(Cmd::Label(Some(Label::Green))), Key::Exclamationmark, Some(Key::Num8), Modifiers::NONE));
+        // ⌘ et la touche à droite du P.
+        assert!(hit(&s(Cmd::RotateLeft), Key::OpenBracket, Some(Key::OpenBracket), Modifiers::COMMAND));
+        // Z et X suivent la lettre, pas la place.
+        assert!(hit(&s(Cmd::Zoom), Key::Z, Some(Key::W), Modifiers::NONE));
+        assert!(!hit(&s(Cmd::Zoom), Key::W, Some(Key::Z), Modifiers::NONE));
+        assert!(!hit(&s(Cmd::Undo), Key::Z, None, CMD_SHIFT));
+    }
+}

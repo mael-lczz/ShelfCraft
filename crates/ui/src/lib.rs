@@ -1,1 +1,26 @@
+//! Interface de ShelfCraft (egui), dans les conventions de la suite ArtCraft.
 
+mod agents;
+mod app;
+mod commands;
+mod dialogs;
+mod filters;
+mod fonts;
+mod grid;
+mod icons;
+mod keys;
+mod loupe;
+#[cfg(target_os = "macos")]
+mod mac;
+mod marks;
+mod panels;
+mod settings;
+mod textures;
+mod theme;
+mod widgets;
+
+pub use app::{App, Start, start};
+pub use commands::Cmd;
+
+#[cfg(test)]
+mod tests;

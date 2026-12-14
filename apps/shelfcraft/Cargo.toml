@@ -6,3 +6,14 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+shelfcraft-core.workspace = true
+shelfcraft-mcp.workspace = true
+shelfcraft-ui.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+shelfcraft-platform-macos.workspace = true

@@ -148,11 +148,27 @@ pub struct Engine {
     inner: Arc<Inner>,
     threads: Vec<JoinHandle<()>>,
     loads: Mutex<Receiver<Loaded>>,
+    /// Relâché à la fermeture, même brutale.
+    _guard: std::fs::File,
+}
+
+/// Un seul programme à la fois tient le catalogue : deux s'écraseraient leurs notes.
+fn only_one() -> Result<std::fs::File, OpenError> {
+    let other = |e: std::io::Error| OpenError::Other(e.to_string());
+    let dir = settings::data_dir();
+    std::fs::create_dir_all(&dir).map_err(other)?;
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("verrou")).map_err(other)?;
+    match f.try_lock() {
+        Ok(()) => Ok(f),
+        Err(std::fs::TryLockError::WouldBlock) => Err(OpenError::Busy),
+        Err(std::fs::TryLockError::Error(e)) => Err(other(e)),
+    }
 }
 
 impl Engine {
     /// Ouvre le catalogue. `wake` est appelée, depuis n'importe quel fil, quand il y a du nouveau.
     pub fn open(sys: Arc<dyn Platform>, options: Options, wake: impl Fn() + Send + Sync + 'static) -> Result<Engine, OpenError> {
+        let guard = only_one()?;
         let mut db = Db::open(&shelfcraft_catalog::path())?;
         let mut lib = Library::new(db.load()?);
         for v in sys.volumes() {
@@ -213,7 +229,7 @@ impl Engine {
         }
         spawn("cache", Box::new(work::cache_loop))?;
         // Le premier parcours est demandé par la veille.
-        Ok(Engine { inner, threads, loads: Mutex::new(load_rx) })
+        Ok(Engine { inner, threads, loads: Mutex::new(load_rx), _guard: guard })
     }
 
     pub fn library(&self) -> RwLockReadGuard<'_, Library> {
@@ -471,6 +487,8 @@ fn write_loop(i: &Inner, db: &mut Db, rx: &Receiver<ToDb>) {
                 i.notice(tf!("Le catalogue n'a pas pu être enregistré : {e}", e = e));
             }
         }
-        waiting.into_iter().for_each(|w| drop(w.send(())));
+        waiting.into_iter().for_each(|w| {
+            let _ = w.send(());
+        });
     }
 }

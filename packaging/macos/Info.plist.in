@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>fr.shelfcraft.app</string>
+    <key>CFBundleName</key>
+    <string>ShelfCraft</string>
+    <key>CFBundleDisplayName</key>
+    <string>ShelfCraft</string>
+    <key>CFBundleExecutable</key>
+    <string>ShelfCraft</string>
+    <key>CFBundleIconFile</key>
+    <string>ShelfCraft</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>fr</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>fr</string>
+        <string>en</string>
+    </array>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.photography</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>ShelfCraft lit les photos de tes dossiers et écrit leurs métadonnées dans des fichiers XMP à côté.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>ShelfCraft lit les photos de tes dossiers et écrit leurs métadonnées dans des fichiers XMP à côté.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>ShelfCraft lit les photos de tes dossiers et écrit leurs métadonnées dans des fichiers XMP à côté.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>ShelfCraft lit les photos de tes disques externes et écrit leurs métadonnées dans des fichiers XMP à côté.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>ShelfCraft lit les photos de tes disques réseau et écrit leurs métadonnées dans des fichiers XMP à côté.</string>
+</dict>
+</plist>

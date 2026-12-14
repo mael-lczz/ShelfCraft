@@ -1,0 +1,128 @@
+//! Boîtes de dialogue et messages.
+
+use crate::app::App;
+use crate::settings::Page;
+use crate::theme;
+use crate::widgets::*;
+use egui::{Align, Frame, Key, Layout, Margin, Modal, Modifiers, RichText, Stroke, Ui, vec2};
+use shelfcraft_core::{PhotoId, tf, tn, tr};
+use std::time::Duration;
+
+pub enum Dialog {
+    Message { title: String, text: String },
+    About,
+    /// Proposition, au premier lancement, de connecter les agents installés.
+    Agents,
+    Settings(Page),
+    RemoveSource(i64, String),
+    Forget(Vec<PhotoId>),
+}
+
+impl App {
+    pub fn show_dialogs(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.dialogs.pop() else { return };
+        let frame = Frame::new().fill(theme::panel()).stroke(Stroke::new(1.0, theme::control_edge())).corner_radius(10.0).inner_margin(Margin::same(18));
+        // La page des raccourcis reçoit toutes les touches.
+        let (enter, esc) = if self.recording.is_some() { (false, false) } else { ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape))) };
+        // Les dialogues ouverts pendant l'affichage passent au-dessus de celui-ci.
+        let depth = self.dialogs.len();
+        let max = ctx.content_rect().width() - 60.0;
+        let width = if matches!(d, Dialog::Settings(_)) { max.min(760.0) } else { max.min(430.0) };
+        let mut close = esc;
+        Modal::new(egui::Id::unique(("dialog", std::mem::discriminant(&d)))).frame(frame).show(ctx, |ui| {
+            ui.set_width(width);
+            let buttons = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| {
+                ui.add_space(14.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| f(ui));
+            };
+            match &mut d {
+                Dialog::Message { title, text } => {
+                    ui.heading(title.as_str());
+                    ui.label(text.as_str());
+                    buttons(ui, &mut |ui| close |= primary(ui, tr("OK")) || enter);
+                }
+                Dialog::About => {
+                    ui.horizontal(|ui| {
+                        let brand = self.icons.brand(ui.ctx());
+                        ui.image((brand, vec2(64.0, 64.0)));
+                        ui.vertical(|ui| {
+                            ui.heading("ShelfCraft");
+                            faint(ui, &tf!("Version {v}", v = env!("CARGO_PKG_VERSION")));
+                            faint(ui, "© 2026 mael_lczz · PolyForm Noncommercial 1.0.0");
+                        });
+                    });
+                    ui.add_space(8.0);
+                    ui.label(tr("Une bibliothèque de photos rapide et légère. Tes fichiers restent où ils sont ; ShelfCraft n'écrit que dans son catalogue, son cache et les fichiers XMP."));
+                    ui.add_space(4.0);
+                    faint(ui, tr("Ne contacte jamais Internet."));
+                    buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
+                }
+                Dialog::Settings(page) => {
+                    self.settings_body(ui, page);
+                    buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter && !ui.ctx().text_edit_focused());
+                }
+                Dialog::Agents => {
+                    ui.heading(tr("Utiliser ShelfCraft avec Claude ?"));
+                    ui.label(tr("Un agent IA installé sur ce Mac peut chercher et noter tes photos dans ShelfCraft. Il ne peut rien supprimer. Rien n'est connecté sans ton accord."));
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, tr("Choisir…")) || enter {
+                            self.choose_agents();
+                            close = true;
+                        }
+                        close |= ui.button(tr("Plus tard")).clicked();
+                    });
+                    if close {
+                        self.agents_asked();
+                    }
+                }
+                Dialog::RemoveSource(id, name) => {
+                    ui.heading(tf!("Retirer « {dossier} » ?", dossier = name));
+                    ui.label(tr("Le dossier et ses photos restent sur ton disque. Les notes sont gardées si tu l'ajoutes à nouveau, et ⌘Z annule."));
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, tr("Retirer")) || enter {
+                            self.engine.remove_source(*id);
+                            self.look_at(shelfcraft_core::Scope::All);
+                            close = true;
+                        }
+                        close |= ui.button(tr("Annuler")).clicked();
+                    });
+                }
+                Dialog::Forget(ids) => {
+                    ui.heading(tr("Oublier les photos manquantes ?"));
+                    ui.label(tn!(ids.len(), "{n} photo n'est plus à l'endroit connu. Ses notes seront retirées du catalogue. Si elle a seulement été déplacée, préfère « Localiser le dossier ».", "{n} photos ne sont plus à l'endroit connu. Leurs notes seront retirées du catalogue. Si elles ont seulement été déplacées, préfère « Localiser le dossier »."));
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, tr("Oublier")) || enter {
+                            self.engine.forget_missing(ids);
+                            close = true;
+                        }
+                        close |= ui.button(tr("Annuler")).clicked();
+                    });
+                }
+            }
+        });
+        if close {
+            self.recording = None;
+        } else {
+            self.dialogs.insert(depth, d);
+        }
+    }
+
+    pub fn show_toast(&mut self, ctx: &egui::Context) {
+        let Some((t, at)) = &self.toast else { return };
+        // Le temps de lire : les longs messages restent plus longtemps.
+        let time = Duration::from_millis(2200 + 25 * t.chars().count() as u64);
+        let Some(left) = time.checked_sub(at.elapsed()) else {
+            self.toast = None;
+            return;
+        };
+        ctx.request_repaint_after(left);
+        let max = (ctx.content_rect().width() - 80.0).min(760.0);
+        egui::Area::new(egui::Id::unique(("toast", t))).order(egui::Order::Tooltip).interactable(false).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, if self.settings.filmstrip && !self.full { -140.0 } else { -50.0 })).show(ctx, |ui| {
+            Frame::new().fill(theme::control()).corner_radius(6.0).inner_margin(Margin::symmetric(14, 8)).stroke(Stroke::new(1.0, theme::outline())).show(ui, |ui| {
+                let w = ui.painter().layout_no_wrap(t.clone(), egui::TextStyle::Body.resolve(ui.style()), theme::text()).size().x;
+                ui.set_max_width(w.min(max).ceil() + 1.0);
+                ui.label(RichText::new(t.as_str()).color(theme::text()));
+            });
+        });
+    }
+}

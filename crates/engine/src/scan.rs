@@ -149,7 +149,7 @@ impl Inner {
             let lib = self.read();
             lib.folder_id(volume, dir).and_then(|f| lib.in_folder(f)).map(|m| m.iter().map(|(n, i)| (n.clone(), *i)).collect()).unwrap_or_default()
         };
-        if l.files.is_empty() && known.is_empty() {
+        if l.files.is_empty() && known.is_empty() && l.dirs.is_empty() {
             return Vec::new();
         }
         // Les fichiers inconnus qui ont la taille d'une photo connue : peut-être déplacés.

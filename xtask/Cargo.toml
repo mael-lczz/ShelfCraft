@@ -5,5 +5,15 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+shelfcraft-core.workspace = true
+shelfcraft-engine.workspace = true
+resvg.workspace = true
+image = { workspace = true, features = ["ico"] }
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+shelfcraft-platform-macos.workspace = true
+
 [lints]
 workspace = true

@@ -7,7 +7,6 @@ default-members = ["apps/shelfcraft"]
 version = "0.1.0"
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
-rust-version = "1.95"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

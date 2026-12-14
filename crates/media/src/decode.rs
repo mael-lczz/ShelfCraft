@@ -61,6 +61,12 @@ pub fn load(path: &Path, kind: Kind, p: &Probe, side: u32, sys: &dyn Platform) -
     let icc = d.icc_profile().ok().flatten();
     let mut rgba = DynamicImage::from_decoder(d).map_err(|_| unreadable())?.into_rgba8().into_raw();
     color::convert(&mut rgba, icc.as_deref().map_or(Source::Srgb, Source::Icc), sys.wide_color());
+    // La transparence est posée sur du gris.
+    for c in rgba.chunks_exact_mut(4).filter(|c| c[3] != 255) {
+        let a = c[3] as u32;
+        (0..3).for_each(|k| c[k] = ((c[k] as u32 * a + 128 * (255 - a)) / 255) as u8);
+        c[3] = 255;
+    }
     Ok(Pixels { w, h, rgba })
 }
 
@@ -82,16 +88,9 @@ pub fn shrink(p: Pixels, side: u32) -> Pixels {
     out.unwrap_or(p)
 }
 
-/// JPEG d'une vignette ; la transparence est posée sur du gris.
+/// JPEG d'une vignette.
 pub fn encode_thumb(p: &Pixels, quality: u8) -> Result<Vec<u8>, String> {
-    let rgb: Vec<u8> = p
-        .rgba
-        .chunks_exact(4)
-        .flat_map(|c| {
-            let a = c[3] as u32;
-            [c[0], c[1], c[2]].map(|v| ((v as u32 * a + 128 * (255 - a)) / 255) as u8)
-        })
-        .collect();
+    let rgb: Vec<u8> = p.rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode(&rgb, p.w, p.h, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
     Ok(out)

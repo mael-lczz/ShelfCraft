@@ -1,0 +1,366 @@
+//! Les outils : définitions et exécution sur le moteur. Aucun ne supprime, ne déplace ni ne renomme
+//! quoi que ce soit.
+
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use shelfcraft_core::*;
+use shelfcraft_engine::{Change, Engine, Library};
+
+#[derive(Clone, Debug)]
+pub enum Content {
+    Json(Value),
+    Jpeg(Vec<u8>),
+}
+
+pub type Reply = Vec<Content>;
+type Res<T> = Result<T, String>;
+
+/// Photos renvoyées par une recherche, au plus.
+const MAX_FOUND: usize = 500;
+const MAX_VIEW: usize = 12;
+
+// --- Définitions ---------------------------------------------------------------------------------
+
+fn tool(name: &str, title: &str, read_only: bool, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": properties, "required": required, "additionalProperties": false},
+        "annotations": {"title": title, "readOnlyHint": read_only, "destructiveHint": false, "openWorldHint": false},
+    })
+}
+
+const FLAGS: [(&str, Flag); 3] = [("pick", Flag::Pick), ("reject", Flag::Reject), ("none", Flag::None)];
+const COLORS: [(&str, Option<Label>); 6] = [("red", Some(Label::Red)), ("yellow", Some(Label::Yellow)), ("green", Some(Label::Green)), ("blue", Some(Label::Blue)), ("purple", Some(Label::Purple)), ("none", None)];
+
+pub fn definitions() -> Value {
+    let s = |d: &str| json!({"type": "string", "description": d});
+    let int = |d: &str| json!({"type": "integer", "description": d});
+    let words = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
+    let ids = json!({"type": "array", "items": {"type": "integer"}, "minItems": 1, "description": tr("Identifiants des photos (id de search_photos).")});
+    let flags: Vec<&str> = FLAGS.iter().map(|f| f.0).collect();
+    let colors: Vec<&str> = COLORS.iter().map(|f| f.0).collect();
+    let kinds: Vec<&str> = KINDS.iter().map(|k| k.code()).collect();
+    let rating = |d: &str| json!({"type": "integer", "minimum": 0, "maximum": 5, "description": d});
+    json!([
+        tool("get_library", tr("Voir la bibliothèque"), true, tr("Disques (branchés ou non), dossiers avec leur nombre de photos, boîtiers, objectifs, mots-clés et période couverte."), json!({}), &[]),
+        tool("search_photos", tr("Chercher des photos"), true, tr("Photos qui remplissent tous les critères donnés, avec leurs notes et l'essentiel de la prise de vue. Sans critère : toute la bibliothèque."), json!({
+            "folder_id": int(tr("Dossier, sous-dossiers compris (id de get_library).")),
+            "volume_id": s(tr("Disque (id de get_library).")),
+            "missing": {"type": "boolean", "description": tr("Seulement les photos dont le fichier est introuvable.")},
+            "rating_min": rating(tr("Note minimale, en étoiles.")),
+            "rating_max": rating(tr("Note maximale, en étoiles.")),
+            "flags": {"type": "array", "items": {"type": "string", "enum": flags}, "description": tr("pick : retenue, reject : rejetée, none : sans drapeau.")},
+            "colors": {"type": "array", "items": {"type": "string", "enum": colors}, "description": tr("Couleurs acceptées.")},
+            "kinds": {"type": "array", "items": {"type": "string", "enum": kinds}, "description": tr("Types de fichier acceptés.")},
+            "camera": s(tr("Boîtier, nom exact de get_library.")),
+            "lens": s(tr("Objectif, nom exact de get_library.")),
+            "from": s(tr("Prise de vue à partir de ce jour, AAAA-MM-JJ.")),
+            "to": s(tr("Prise de vue jusqu'à ce jour compris, AAAA-MM-JJ.")),
+            "keyword": s(tr("Mot-clé, avec ceux qu'il contient : « Lieu » trouve « Lieu|Paris ».")),
+            "name": s(tr("Texte contenu dans le nom du fichier.")),
+            "sort": {"type": "string", "enum": ["taken", "name", "rating", "added"], "description": tr("Tri ; par date de prise de vue si absent.")},
+            "descending": {"type": "boolean", "description": tr("Tri décroissant.")},
+            "offset": int(tr("Photos à sauter, pour lire la suite.")),
+            "limit": int(tr("Photos à renvoyer, 100 si absent, 500 au plus.")),
+        }), &[]),
+        tool("get_photos", tr("Lire les métadonnées"), true, tr("Toutes les métadonnées de photos : fichier, dimensions, prise de vue, GPS, notes, mots-clés, état du disque et du XMP."), json!({"photo_ids": ids}), &["photo_ids"]),
+        tool("view_photos", tr("Voir des photos"), true, tr("Aperçus JPEG en basse définition, à l'endroit, douze photos au plus par appel."), json!({
+            "photo_ids": ids,
+            "size": {"type": "integer", "minimum": 128, "maximum": 1600, "description": tr("Grand côté en pixels, 512 si absent. Au-delà de 512, le disque de la photo doit être branché.")},
+        }), &["photo_ids"]),
+        tool("mark_photos", tr("Noter des photos"), false, tr("Note, drapeau, couleur, mots-clés et rotation, en une seule étape d'historique annulable. Seuls les champs donnés changent. Les fichiers photo ne sont pas modifiés."), json!({
+            "photo_ids": ids,
+            "rating": rating(tr("Étoiles ; 0 les retire.")),
+            "flag": {"type": "string", "enum": flags},
+            "color": {"type": "string", "enum": colors},
+            "add_keywords": words(tr("Mots-clés à ajouter ; « Lieu|Paris » pour une hiérarchie.")),
+            "remove_keywords": words(tr("Mots-clés à retirer, tels que renvoyés par get_photos.")),
+            "rotate": {"type": "string", "enum": ["left", "right"], "description": tr("Pivote d'un quart de tour, dans les métadonnées seulement.")},
+        }), &["photo_ids"]),
+        tool("save_metadata", tr("Enregistrer les métadonnées"), false, tr("Écrit les notes en attente dans les fichiers .xmp, quand l'utilisateur a choisi l'écriture à la demande."), json!({}), &[]),
+        tool("undo", tr("Annuler"), false, tr("Annule la dernière modification si elle vient d'un agent."), json!({}), &[]),
+    ])
+}
+
+// --- Exécution -----------------------------------------------------------------------------------
+
+/// Arguments vides acceptés comme absents.
+fn parse<T: DeserializeOwned>(args: &Value) -> Res<T> {
+    let v = if args.is_null() { json!({}) } else { args.clone() };
+    serde_json::from_value(v).map_err(|e| tf!("arguments invalides : {e}", e = e))
+}
+
+/// Certains agents envoient les nombres en texte.
+fn ids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PhotoId>, D::Error> {
+    let v = Vec::<Value>::deserialize(d)?;
+    v.iter().map(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()).ok_or_else(|| serde::de::Error::custom(format!("photo_ids : {v}")))).collect()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Search {
+    folder_id: Option<FolderId>,
+    volume_id: Option<String>,
+    missing: bool,
+    rating_min: Option<u8>,
+    rating_max: Option<u8>,
+    flags: Vec<String>,
+    colors: Vec<String>,
+    kinds: Vec<String>,
+    camera: Option<String>,
+    lens: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    keyword: Option<String>,
+    name: Option<String>,
+    sort: SortKey,
+    descending: bool,
+    offset: usize,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ids {
+    #[serde(deserialize_with = "ids")]
+    photo_ids: Vec<PhotoId>,
+    size: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mark {
+    #[serde(deserialize_with = "ids")]
+    photo_ids: Vec<PhotoId>,
+    rating: Option<u8>,
+    flag: Option<String>,
+    color: Option<String>,
+    #[serde(default)]
+    add_keywords: Vec<String>,
+    #[serde(default)]
+    remove_keywords: Vec<String>,
+    rotate: Option<String>,
+}
+
+fn named<T: Copy>(list: &[(&str, T)], name: &str) -> Res<T> {
+    list.iter().find(|x| x.0 == name).map(|x| x.1).ok_or_else(|| {
+        let all: Vec<&str> = list.iter().map(|x| x.0).collect();
+        tf!("« {nom} » inconnu ; choix : {liste}", nom = name, liste = all.join(", "))
+    })
+}
+
+fn flag_code(f: Flag) -> &'static str {
+    FLAGS.iter().find(|x| x.1 == f).map_or("none", |x| x.0)
+}
+fn color_code(c: Option<Label>) -> &'static str {
+    COLORS.iter().find(|x| x.1 == c).map_or("none", |x| x.0)
+}
+
+pub fn call(e: &Engine, name: &str, args: &Value) -> Res<Reply> {
+    match name {
+        "get_library" => library(e),
+        "search_photos" => search(e, parse(args)?),
+        "get_photos" => details(e, parse(args)?),
+        "view_photos" => view(e, parse(args)?),
+        "mark_photos" => mark(e, parse(args)?),
+        "save_metadata" => {
+            let n = e.save_metadata();
+            Ok(vec![Content::Json(json!({"photos_to_write": n}))])
+        }
+        "undo" => Ok(vec![Content::Json(json!({"undone": e.undo_agent()?}))]),
+        _ => Err(tf!("Outil inconnu : {nom}", nom = name)),
+    }
+}
+
+fn library(e: &Engine) -> Res<Reply> {
+    let lib = e.library();
+    let mut count: std::collections::HashMap<FolderId, usize> = Default::default();
+    let (mut cameras, mut lenses) = (Map::new(), Map::new());
+    let mut days: Option<(i64, i64)> = None;
+    let mut missing = 0;
+    let add = |m: &mut Map<String, Value>, k: &Option<std::sync::Arc<str>>| {
+        if let Some(k) = k {
+            let n = m.get(&**k).and_then(Value::as_u64).unwrap_or(0);
+            m.insert(k.to_string(), (n + 1).into());
+        }
+    };
+    for p in lib.visible() {
+        *count.entry(p.folder).or_default() += 1;
+        missing += p.missing as usize;
+        add(&mut cameras, &p.shot.camera);
+        add(&mut lenses, &p.shot.lens);
+        if let Some(t) = p.shot.taken {
+            days = Some(days.map_or((t, t), |(a, b)| (a.min(t), b.max(t))));
+        }
+    }
+    let mut list: Vec<&Folder> = lib.folders.values().filter(|f| lib.is_active(f.id)).collect();
+    list.sort_by(|a, b| (&a.volume, &a.path).cmp(&(&b.volume, &b.path)));
+    let folders: Vec<Value> = list.iter().map(|f| json!({"id": f.id, "volume_id": f.volume, "path": f.path, "photos": count.get(&f.id).copied().unwrap_or(0)})).collect();
+    let used = |v: &str| list.iter().any(|f| f.volume == v);
+    let volumes: Vec<Value> = lib.volumes.iter().filter(|(v, _)| used(v)).map(|(id, (name, mount))| json!({"id": id, "name": name, "online": mount.is_some()})).collect();
+    let waiting = e.progress().map(|p| p.total.saturating_sub(p.done));
+    Ok(vec![Content::Json(json!({
+        "photos": lib.visible().count(),
+        "missing": missing,
+        "being_indexed": waiting.unwrap_or(0),
+        "volumes": volumes,
+        "folders": folders,
+        "cameras": cameras,
+        "lenses": lenses,
+        "keywords": lib.keywords(),
+        "first_day": days.map(|d| date::iso_day(d.0)),
+        "last_day": days.map(|d| date::iso_day(d.1)),
+    }))])
+}
+
+fn search(e: &Engine, s: Search) -> Res<Reply> {
+    let day = |d: &Option<String>| -> Res<Option<i64>> {
+        match d.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+            None => Ok(None),
+            Some(d) => date::parse(&format!("{} 00:00:00", d.get(..10).unwrap_or(d))).map(Some).ok_or_else(|| tf!("date illisible : {date} (attendu : AAAA-MM-JJ)", date = d)),
+        }
+    };
+    let filter = Filter {
+        rating: s.rating_min.map(|n| (Cmp::AtLeast, n)),
+        flags: s.flags.iter().map(|f| named(&FLAGS, f)).collect::<Res<_>>()?,
+        labels: s.colors.iter().map(|c| named(&COLORS, c)).collect::<Res<_>>()?,
+        kinds: s.kinds.iter().map(|k| Kind::from_code(k).ok_or_else(|| tf!("type inconnu : {nom}", nom = k))).collect::<Res<_>>()?,
+        camera: s.camera,
+        lens: s.lens,
+        from: day(&s.from)?,
+        to: day(&s.to)?.map(|t| t + 86_399),
+        keyword: s.keyword.map(|k| keywords::clean(&k)).filter(|k| !k.is_empty()),
+        text: s.name.unwrap_or_default(),
+    };
+    let lib = e.library();
+    let scope = match (s.folder_id, s.volume_id) {
+        (Some(f), _) if !lib.folders.contains_key(&f) => return Err(tf!("dossier {id} inconnu : voir get_library", id = f)),
+        (Some(f), _) => Scope::Folder(f),
+        (None, Some(v)) => Scope::Volume(v),
+        _ => Scope::All,
+    };
+    let mut found = lib.view(&scope, &filter, Sort { key: s.sort, descending: s.descending });
+    found.retain(|id| lib.get(*id).is_some_and(|p| (!s.missing || p.missing) && s.rating_max.is_none_or(|m| p.marks.rating <= m)));
+    let list: Vec<Value> = found.iter().skip(s.offset).take(s.limit.unwrap_or(100).clamp(1, MAX_FOUND)).filter_map(|id| lib.get(*id)).map(|p| brief(&lib, p)).collect();
+    let next = s.offset + list.len();
+    Ok(vec![Content::Json(json!({"total": found.len(), "next_offset": (next < found.len()).then_some(next), "photos": list}))])
+}
+
+fn brief(lib: &Library, p: &Photo) -> Value {
+    json!({
+        "id": p.id,
+        "name": p.name,
+        "folder_id": p.folder,
+        "kind": p.kind.code(),
+        "taken": p.shot.taken.map(date::iso),
+        "camera": p.shot.camera.as_deref(),
+        "shot": p.shot.summary(),
+        "rating": p.marks.rating,
+        "flag": flag_code(p.marks.flag),
+        "color": color_code(p.marks.label),
+        "keywords": p.marks.keywords,
+        "online": !lib.is_offline(p),
+        "missing": p.missing,
+    })
+}
+
+/// Vérifie tous les identifiants avant d'agir.
+fn known(lib: &Library, ids: &[PhotoId]) -> Res<()> {
+    let bad: Vec<String> = ids.iter().filter(|i| lib.get(**i).is_none_or(|p| !lib.is_active(p.folder))).map(|i| i.to_string()).collect();
+    if ids.is_empty() {
+        return Err(tr("photo_ids est vide").into());
+    }
+    if bad.is_empty() { Ok(()) } else { Err(tf!("photos inconnues : {liste}. Rien n'a été fait.", liste = bad.join(", "))) }
+}
+
+fn details(e: &Engine, a: Ids) -> Res<Reply> {
+    let lib = e.library();
+    known(&lib, &a.photo_ids)?;
+    let list: Vec<Value> = a.photo_ids.iter().take(MAX_FOUND).filter_map(|i| lib.get(*i)).map(|p| full(&lib, p)).collect();
+    Ok(vec![Content::Json(json!({"photos": list}))])
+}
+
+fn full(lib: &Library, p: &Photo) -> Value {
+    let mut v = brief(lib, p);
+    let s = &p.shot;
+    let f = lib.folders.get(&p.folder);
+    let (w, h) = p.upright();
+    let more = json!({
+        "path": lib.path(p),
+        "volume_id": f.map(|f| &f.volume),
+        "folder": f.map(|f| &f.path),
+        "bytes": p.size,
+        "width": w,
+        "height": h,
+        "orientation": p.orientation().get(),
+        "lens": s.lens.as_deref(),
+        "focal_mm": s.focal,
+        "aperture": s.aperture,
+        "shutter_s": s.shutter,
+        "iso": s.iso,
+        "exposure_bias": s.ev,
+        "gps": s.gps.map(|g| json!({"latitude": g.0, "longitude": g.1})),
+        "added": date::iso(p.added),
+        "unsaved_metadata": p.unsaved,
+        "error": p.error,
+        "xmp_error": p.xmp_error,
+    });
+    if let (Some(a), Value::Object(b)) = (v.as_object_mut(), more) {
+        a.extend(b);
+    }
+    v
+}
+
+fn view(e: &Engine, a: Ids) -> Res<Reply> {
+    known(&e.library(), &a.photo_ids)?;
+    if a.photo_ids.len() > MAX_VIEW {
+        return Err(tf!("{n} photos au plus par appel", n = MAX_VIEW));
+    }
+    let side = a.size.unwrap_or(512).clamp(128, 1600);
+    let mut out = Vec::new();
+    for id in a.photo_ids {
+        let name = e.library().get(id).map(|p| p.name.clone());
+        match e.picture(id, side) {
+            Ok(j) => out.extend([Content::Json(json!({"id": id, "name": name})), Content::Jpeg(j)]),
+            Err(x) => out.push(Content::Json(json!({"id": id, "name": name, "error": x}))),
+        }
+    }
+    Ok(out)
+}
+
+fn mark(e: &Engine, a: Mark) -> Res<Reply> {
+    known(&e.library(), &a.photo_ids)?;
+    let mut list = Vec::new();
+    if let Some(r) = a.rating {
+        if r > 5 {
+            return Err(tr("rating va de 0 à 5").into());
+        }
+        list.push(Change::Rating(r));
+    }
+    if let Some(f) = &a.flag {
+        list.push(Change::Flag(named(&FLAGS, f)?));
+    }
+    if let Some(c) = &a.color {
+        list.push(Change::Label(named(&COLORS, c)?));
+    }
+    if !a.add_keywords.is_empty() {
+        list.push(Change::AddKeywords(a.add_keywords));
+    }
+    if !a.remove_keywords.is_empty() {
+        list.push(Change::RemoveKeywords(a.remove_keywords));
+    }
+    if let Some(r) = &a.rotate {
+        list.push(Change::Rotate(named(&[("left", false), ("right", true)], r)?));
+    }
+    if list.is_empty() {
+        return Err(tr("aucun changement demandé").into());
+    }
+    let n = e.mark_all(&a.photo_ids, &list, true);
+    let lib = e.library();
+    let after: Vec<Value> = a.photo_ids.iter().take(50).filter_map(|i| lib.get(*i)).map(|p| brief(&lib, p)).collect();
+    Ok(vec![Content::Json(json!({"changed": n, "photos": after}))])
+}
+
+const KINDS: [Kind; 9] = [Kind::Jpeg, Kind::Png, Kind::Tiff, Kind::Heic, Kind::Dng, Kind::Rw2, Kind::Cr2, Kind::Cr3, Kind::Raw];

@@ -177,12 +177,12 @@ impl Inner {
             Err(_) => 0,
         };
         let probe = shelfcraft_media::probe(&path, p.kind);
-        let visible = lock(&self.queue).visible.contains(&id);
+        let visible = || lock(&self.queue).visible.contains(&id);
         let mut error = None;
         let mut pixels = None;
         match &probe {
             Err(e) => error = Some(e.clone()),
-            Ok(_) if self.cache.read(print).is_some() && !visible => {}
+            Ok(_) if self.cache.read(print).is_some() && !visible() => {}
             Ok(i) => match shelfcraft_media::load(&path, p.kind, i, THUMB, &*self.sys) {
                 Ok(x) => {
                     let x = shelfcraft_media::shrink(x, THUMB);
@@ -214,10 +214,11 @@ impl Inner {
         }
         drop(lib);
         self.save_photos(&[id]);
-        if visible {
-            self.send(Loaded::Thumb(id, pixels.ok_or_else(|| error.unwrap_or_default())));
-        } else {
-            (self.wake)();
+        match (pixels, error) {
+            (Some(x), _) if visible() => self.send(Loaded::Thumb(id, Ok(x))),
+            (None, Some(e)) if visible() => self.send(Loaded::Thumb(id, Err(e))),
+            // Sinon, l'écran demandera la vignette au cache.
+            _ => (self.wake)(),
         }
     }
 
@@ -254,8 +255,10 @@ impl Inner {
         shelfcraft_media::load(&path, p.kind, &shelfcraft_media::probe(&path, p.kind)?, side, &*self.sys)
     }
 
+    /// Assez grande pour `side`, et pas beaucoup plus : la mémoire de la carte graphique est comptée.
     fn large(&self, id: PhotoId, side: u32) -> Result<Pixels, String> {
-        self.decode(id, side)
+        let x = self.decode(id, side)?;
+        Ok(if x.w.max(x.h) as f32 > side as f32 * 1.2 { shelfcraft_media::shrink(x, side) } else { x })
     }
 }
 
