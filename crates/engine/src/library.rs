@@ -1,0 +1,220 @@
+//! La bibliothèque en mémoire : photos, dossiers, volumes, et ce qui est visible.
+
+use shelfcraft_core::*;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct Library {
+    photos: Vec<Photo>,
+    at: HashMap<PhotoId, usize>,
+    pub synced: HashMap<PhotoId, Synced>,
+    /// Photos de chaque dossier, par nom de fichier.
+    places: HashMap<FolderId, BTreeMap<String, PhotoId>>,
+    pub folders: HashMap<FolderId, Folder>,
+    folder_at: HashMap<(String, String), FolderId>,
+    pub sources: Vec<Source>,
+    /// Nom de chaque volume connu, et son point de montage s'il est branché.
+    pub volumes: BTreeMap<String, (String, Option<PathBuf>)>,
+    active: HashSet<FolderId>,
+    names: HashSet<Arc<str>>,
+    last_photo: PhotoId,
+    last_folder: FolderId,
+    /// Change à chaque modification visible.
+    pub rev: u64,
+}
+
+impl Library {
+    pub fn new(l: shelfcraft_catalog::Loaded) -> Self {
+        let mut s = Library { sources: l.sources, ..Default::default() };
+        s.volumes = l.volumes.into_iter().map(|(u, n)| (u, (n, None))).collect();
+        for f in l.folders {
+            s.put_folder(f);
+        }
+        for (p, x) in l.photos {
+            s.synced.insert(p.id, x);
+            s.insert(p);
+        }
+        s.refresh_active();
+        s
+    }
+
+    // --- Photos ---
+
+    pub fn len(&self) -> usize {
+        self.photos.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.photos.is_empty()
+    }
+    pub fn get(&self, id: PhotoId) -> Option<&Photo> {
+        self.at.get(&id).map(|k| &self.photos[*k])
+    }
+    pub fn get_mut(&mut self, id: PhotoId) -> Option<&mut Photo> {
+        self.rev += 1;
+        self.at.get(&id).map(|k| &mut self.photos[*k])
+    }
+    /// Toutes les photos des sources actives.
+    pub fn visible(&self) -> impl Iterator<Item = &Photo> {
+        self.photos.iter().filter(|p| self.active.contains(&p.folder))
+    }
+    pub fn all(&self) -> &[Photo] {
+        &self.photos
+    }
+    pub fn next_photo(&mut self) -> PhotoId {
+        self.last_photo += 1;
+        self.last_photo
+    }
+    pub fn insert(&mut self, p: Photo) {
+        self.rev += 1;
+        self.last_photo = self.last_photo.max(p.id);
+        self.places.entry(p.folder).or_default().insert(p.name.clone(), p.id);
+        match self.at.get(&p.id) {
+            Some(k) => self.photos[*k] = p,
+            None => {
+                self.at.insert(p.id, self.photos.len());
+                self.photos.push(p);
+            }
+        }
+    }
+    pub fn remove(&mut self, id: PhotoId) -> Option<(Photo, Synced)> {
+        let k = self.at.remove(&id)?;
+        self.rev += 1;
+        let p = self.photos.swap_remove(k);
+        if let Some(m) = self.photos.get(k) {
+            self.at.insert(m.id, k);
+        }
+        self.unplace(&p);
+        Some((p, self.synced.remove(&id).unwrap_or_default()))
+    }
+    fn unplace(&mut self, p: &Photo) {
+        if let Some(m) = self.places.get_mut(&p.folder)
+            && m.get(&p.name) == Some(&p.id)
+        {
+            m.remove(&p.name);
+        }
+    }
+    /// La photo a changé de dossier ou de nom sur le disque.
+    pub fn relocate(&mut self, id: PhotoId, folder: FolderId, name: &str) {
+        let Some(mut p) = self.get(id).cloned() else { return };
+        self.unplace(&p);
+        p.folder = folder;
+        p.name = name.into();
+        p.missing = false;
+        self.insert(p);
+    }
+    pub fn in_folder(&self, f: FolderId) -> Option<&BTreeMap<String, PhotoId>> {
+        self.places.get(&f)
+    }
+    /// Partage un texte répété (appareil, objectif).
+    pub fn share(&mut self, s: Option<Arc<str>>) -> Option<Arc<str>> {
+        let s = s?;
+        if let Some(a) = self.names.get(&s) {
+            return Some(a.clone());
+        }
+        self.names.insert(s.clone());
+        Some(s)
+    }
+
+    /// Cette photo possède-t-elle `NOM.xmp` ? Quand plusieurs fichiers ont le même nom sans
+    /// extension, c'est le RAW, puis le premier par ordre alphabétique (comme LightCraft).
+    pub fn owns_stem(&self, p: &Photo) -> bool {
+        let prefix = format!("{}.", p.stem());
+        let Some(list) = self.places.get(&p.folder) else { return true };
+        let rank = |n: &str, k: Kind| (!k.is_raw() || k == Kind::Dng, n.to_string());
+        let mine = rank(&p.name, p.kind);
+        !list
+            .range(prefix.clone()..)
+            .take_while(|(n, _)| n.starts_with(&prefix))
+            .filter(|(n, id)| **id != p.id && n.rsplit_once('.').is_some_and(|s| s.0 == p.stem()))
+            .filter_map(|(_, id)| self.get(*id))
+            .any(|o| !o.missing && rank(&o.name, o.kind) < mine)
+    }
+
+    // --- Dossiers et volumes ---
+
+    fn put_folder(&mut self, f: Folder) {
+        self.last_folder = self.last_folder.max(f.id);
+        self.folder_at.insert((f.volume.clone(), f.path.clone()), f.id);
+        self.folders.insert(f.id, f);
+    }
+    pub fn folder_id(&self, volume: &str, path: &str) -> Option<FolderId> {
+        self.folder_at.get(&(volume.into(), path.into())).copied()
+    }
+    /// Le dossier, créé au besoin (`true`).
+    pub fn folder(&mut self, volume: &str, path: &str) -> (FolderId, bool) {
+        if let Some(id) = self.folder_id(volume, path) {
+            return (id, false);
+        }
+        let f = Folder { id: self.last_folder + 1, volume: volume.into(), path: path.into() };
+        let id = f.id;
+        self.put_folder(f);
+        self.refresh_active();
+        (id, true)
+    }
+    pub fn refresh_active(&mut self) {
+        self.rev += 1;
+        self.active = self.folders.values().filter(|f| self.sources.iter().any(|s| s.active && s.volume == f.volume && path_under(&f.path, &s.path))).map(|f| f.id).collect();
+    }
+    pub fn is_active(&self, f: FolderId) -> bool {
+        self.active.contains(&f)
+    }
+    pub fn online(&self, volume: &str) -> bool {
+        self.volumes.get(volume).is_some_and(|v| v.1.is_some())
+    }
+    pub fn resolve(&self, volume: &str, path: &str) -> Option<PathBuf> {
+        let m = self.volumes.get(volume)?.1.as_ref()?;
+        Some(if path.is_empty() { m.clone() } else { m.join(path) })
+    }
+    pub fn folder_path(&self, f: FolderId) -> Option<PathBuf> {
+        let f = self.folders.get(&f)?;
+        self.resolve(&f.volume, &f.path)
+    }
+    /// Emplacement actuel du fichier ; `None` si son disque est débranché.
+    pub fn path(&self, p: &Photo) -> Option<PathBuf> {
+        Some(self.folder_path(p.folder)?.join(&p.name))
+    }
+    pub fn is_offline(&self, p: &Photo) -> bool {
+        self.folders.get(&p.folder).is_none_or(|f| !self.online(&f.volume))
+    }
+
+    // --- Vue ---
+
+    pub fn in_scope<'a>(&'a self, scope: &Scope) -> impl Fn(&Photo) -> bool + 'a {
+        let folders: Option<HashSet<FolderId>> = match scope {
+            Scope::All | Scope::Missing => None,
+            Scope::Volume(v) => Some(self.folders.values().filter(|f| f.volume == *v).map(|f| f.id).collect()),
+            Scope::Folder(id) => Some(match self.folders.get(id) {
+                Some(root) => self.folders.values().filter(|f| f.volume == root.volume && path_under(&f.path, &root.path)).map(|f| f.id).collect(),
+                None => HashSet::new(),
+            }),
+        };
+        let missing = *scope == Scope::Missing;
+        move |p| (!missing || p.missing) && folders.as_ref().is_none_or(|f| f.contains(&p.folder))
+    }
+
+    pub fn view(&self, scope: &Scope, filter: &Filter, sort: Sort) -> Vec<PhotoId> {
+        let (scope, ok) = (self.in_scope(scope), filter.matcher());
+        let mut v: Vec<&Photo> = self.visible().filter(|p| scope(p) && ok(p)).collect();
+        v.sort_unstable_by(|a, b| sort.compare(a, b));
+        v.into_iter().map(|p| p.id).collect()
+    }
+
+    /// Mots-clés utilisés, niveaux parents compris, avec leur nombre de photos.
+    pub fn keywords(&self) -> BTreeMap<String, usize> {
+        let mut out = BTreeMap::new();
+        for p in self.visible() {
+            let mut seen = HashSet::new();
+            for k in &p.marks.keywords {
+                let ends = k.match_indices(keywords::SEP).map(|(i, _)| i).chain([k.len()]);
+                for e in ends {
+                    if seen.insert(&k[..e]) {
+                        *out.entry(k[..e].to_string()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        out
+    }
+}

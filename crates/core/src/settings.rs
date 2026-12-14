@@ -1,0 +1,131 @@
+//! Réglages et emplacements des fichiers de l'app.
+
+use crate::{Lang, Sort};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Dossier imposé, pour les tests et les mesures.
+pub const HOME_VAR: &str = "SHELFCRAFT_HOME";
+
+fn forced() -> Option<PathBuf> {
+    std::env::var_os(HOME_VAR).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Catalogue et réglages : `~/Library/Application Support/ShelfCraft`.
+pub fn data_dir() -> PathBuf {
+    forced().unwrap_or_else(|| dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("ShelfCraft"))
+}
+
+/// Vignettes : `~/Library/Caches/ShelfCraft`. Le système peut le vider ; tout y est régénérable.
+pub fn cache_dir() -> PathBuf {
+    forced().map_or_else(|| dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("ShelfCraft"), |h| h.join("cache"))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum XmpMode {
+    /// Peu après chaque changement.
+    #[default]
+    Auto,
+    /// Avec « Enregistrer les métadonnées ».
+    Manual,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// `None` : français.
+    pub lang: Option<Lang>,
+    pub theme: Theme,
+    /// Taille maximale du cache, en Mo.
+    pub cache_mb: u64,
+    pub xmp: XmpMode,
+    /// Noms français des couleurs dans les XMP (Lightroom en français).
+    pub french_labels: bool,
+    /// Avance toujours après une note, même sans Verr. Maj.
+    pub auto_advance: bool,
+    /// Raccourcis modifiés : commande → « Cmd+Shift+S », vide pour aucun.
+    pub shortcuts: BTreeMap<String, String>,
+    pub sort: Sort,
+    pub thumb: f32,
+    pub filmstrip: bool,
+    pub left: bool,
+    pub right: bool,
+    pub overlays: bool,
+    pub filter_bar: bool,
+    /// La connexion des agents IA a été proposée.
+    pub agents_asked: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            lang: None,
+            theme: Theme::Dark,
+            cache_mb: 5000,
+            xmp: XmpMode::Auto,
+            french_labels: false,
+            auto_advance: false,
+            shortcuts: BTreeMap::new(),
+            sort: Sort::default(),
+            thumb: 190.0,
+            filmstrip: true,
+            left: true,
+            right: true,
+            overlays: true,
+            filter_bar: true,
+            agents_asked: false,
+        }
+    }
+}
+
+impl Settings {
+    fn path() -> PathBuf {
+        data_dir().join("settings.json")
+    }
+    /// Un fichier absent ou illisible donne les réglages d'origine.
+    pub fn load() -> Settings {
+        std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        write_atomic(&Self::path(), &json).map_err(|e| format!("{} : {e}", Self::path().display()))
+    }
+    pub fn ui_lang(&self) -> Lang {
+        self.lang.unwrap_or_else(|| if std::env::var_os("SHELFCRAFT_LANG").is_some() { Lang::system() } else { Lang::FR })
+    }
+}
+
+/// Fichier temporaire dans le même dossier, synchronisé, puis renommé par-dessus.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".shelfcraft-{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let res = (|| {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        if let Ok(m) = std::fs::metadata(path) {
+            let _ = f.set_permissions(m.permissions());
+        }
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}

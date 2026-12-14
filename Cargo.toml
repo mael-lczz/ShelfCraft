@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "xtask"]
+default-members = ["apps/shelfcraft"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
+rust-version = "1.95"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[workspace.dependencies]
+shelfcraft-core = { path = "crates/core" }
+shelfcraft-media = { path = "crates/media" }
+shelfcraft-catalog = { path = "crates/catalog" }
+shelfcraft-engine = { path = "crates/engine" }
+shelfcraft-platform-macos = { path = "crates/platform-macos" }
+shelfcraft-mcp = { path = "crates/mcp" }
+shelfcraft-ui = { path = "crates/ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+dirs = "6"
+sys-locale = "0.3"
+zune-jpeg = "0.5"
+zune-core = "0.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+fast_image_resize = "6"
+moxcms = "0.9"
+quick-xml = "0.42"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+notify = "9"
+base64 = "0.22"
+getrandom = "0.4"
+toml_edit = "0.25"
+blake3 = "1"
+egui = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui_kittest = { version = "0.37", features = ["wgpu", "snapshot", "eframe"] }
+rfd = "0.18"
+muda = { version = "0.22", default-features = false }
+resvg = { version = "0.50", default-features = false, features = ["raster-images"] }
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+[profile.release]
+lto = "thin"
