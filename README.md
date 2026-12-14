@@ -65,9 +65,19 @@ Good to know:
 - French Lightroom expects “Rouge”, “Jaune”…: choose this in “Preferences › Metadata (XMP)”.
 - When a RAW and a JPEG share a name, `IMG_1.xmp` belongs to the RAW and `IMG_1.JPG.xmp` to the JPEG.
 
-## Build and launch
+## Install
 
-There is no download yet: the app is built on your Mac (Apple Silicon). Type the commands one by one in the Terminal app.
+You need a Mac with Apple Silicon (M1 or later) and macOS 11 or later.
+
+1. Download `ShelfCraft-<version>.zip` from the **[latest release](https://github.com/mael-lczz/ShelfCraft/releases/latest)** and open it.
+2. Drag **ShelfCraft** to **Applications**, then double-click it.
+3. The app is not notarized by Apple. If macOS blocks it, allow it in “System Settings › Privacy & Security” (“Open Anyway”).
+
+The first time it reads certain folders or an external disk, macOS asks for permission: accept it.
+
+## Build it yourself
+
+Type the commands one by one in the Terminal app.
 
 1. Install Apple's tools if you don't have them:
 
@@ -96,9 +106,7 @@ There is no download yet: the app is built on your Mac (Apple Silicon). Type the
 
 6. Open the `dist` folder, drag **ShelfCraft** to **Applications**, then double-click it.
 
-The app is signed locally, not notarized by Apple. The first time it reads certain folders or an external disk, macOS asks for permission: accept it.
-
-To run it without building the bundle: `cargo run --release`.
+To run it without building the bundle: `cargo run --release`. `packaging/macos/release.sh` makes the zip published in releases.
 
 ## Connect Claude (MCP)
 

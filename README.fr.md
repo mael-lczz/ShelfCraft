@@ -63,9 +63,19 @@ Les notes vont dans un fichier `.xmp` du même nom que la photo, avec les champs
 - Lightroom en français attend « Rouge », « Jaune »… : le choix est dans « Préférences › Métadonnées (XMP) ».
 - Si un RAW et un JPEG portent le même nom, `IMG_1.xmp` appartient au RAW et `IMG_1.JPG.xmp` au JPEG.
 
-## Compiler et lancer
+## Installer
 
-Il n'y a pas encore de version à télécharger : l'app se compile sur votre Mac (puce Apple). Les commandes se tapent une par une dans l'app Terminal.
+Il faut un Mac à puce Apple (M1 ou plus récent) et macOS 11 ou plus récent.
+
+1. Téléchargez `ShelfCraft-<version>.zip` depuis la **[dernière version](https://github.com/mael-lczz/ShelfCraft/releases/latest)** et ouvrez-le.
+2. Glissez **ShelfCraft** dans **Applications**, puis double-cliquez dessus.
+3. L'app n'est pas notariée par Apple. Si macOS la bloque, autorisez-la dans « Réglages Système › Confidentialité et sécurité » (« Ouvrir quand même »).
+
+Au premier accès à certains dossiers ou à un disque externe, macOS demande une autorisation : acceptez-la.
+
+## Compiler soi-même
+
+Les commandes se tapent une par une dans l'app Terminal.
 
 1. Installez les outils d'Apple, si ce n'est pas déjà fait :
 
@@ -94,9 +104,7 @@ Il n'y a pas encore de version à télécharger : l'app se compile sur votre Mac
 
 6. Ouvrez le dossier `dist`, glissez **ShelfCraft** dans **Applications**, puis double-cliquez dessus.
 
-L'app est signée localement, pas notariée par Apple. Au premier accès à certains dossiers ou à un disque externe, macOS demande une autorisation : acceptez-la.
-
-Pour la lancer sans la fabriquer : `cargo run --release`.
+Pour la lancer sans la fabriquer : `cargo run --release`. `packaging/macos/release.sh` fabrique le zip publié dans les versions.
 
 ## Brancher Claude (MCP)
 
