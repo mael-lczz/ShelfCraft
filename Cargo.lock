@@ -3331,6 +3331,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "resvg",
  "rfd",
+ "shelfcraft-catalog",
  "shelfcraft-core",
  "shelfcraft-engine",
  "shelfcraft-mcp",

@@ -73,7 +73,7 @@ pub struct Textures {
 
 fn histogram(p: &Pixels) -> Box<Histogram> {
     let mut n = [[0u32; 64]; 3];
-    for c in p.rgba.chunks_exact(4) {
+    for c in p.rgba.as_chunks::<4>().0 {
         for k in 0..3 {
             n[k][c[k] as usize >> 2] += 1;
         }

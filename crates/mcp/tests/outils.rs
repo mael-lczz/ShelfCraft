@@ -1,4 +1,5 @@
 //! Le serveur MCP sur un vrai catalogue : recherche, vue, notes, annulation, et aucun outil dangereux.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::{Value, json};
 use shelfcraft_core::settings::HOME_VAR;

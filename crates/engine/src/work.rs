@@ -258,7 +258,9 @@ impl Inner {
     /// Assez grande pour `side`, et pas beaucoup plus : la mémoire de la carte graphique est comptée.
     fn large(&self, id: PhotoId, side: u32) -> Result<Pixels, String> {
         let x = self.decode(id, side)?;
-        Ok(if x.w.max(x.h) as f32 > side as f32 * 1.2 { shelfcraft_media::shrink(x, side) } else { x })
+        // Jusqu'à deux fois trop grande, la carte graphique la réduit sans perte visible : le temps
+        // gagné ici se voit à chaque changement de photo.
+        Ok(if x.w.max(x.h) as f32 > side as f32 * 2.0 { shelfcraft_media::shrink(x, side) } else { x })
     }
 }
 

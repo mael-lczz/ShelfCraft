@@ -1,8 +1,8 @@
 //! Un vrai disque externe : une image disque branchée, éjectée, puis rebranchée ailleurs.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg(target_os = "macos")]
 
 use shelfcraft_core::settings::{HOME_VAR, XmpMode};
-use shelfcraft_core::*;
 use shelfcraft_engine::{Change, Engine, Options};
 use shelfcraft_platform_macos::Mac;
 use std::path::{Path, PathBuf};

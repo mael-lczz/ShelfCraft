@@ -26,4 +26,5 @@ objc2-app-kit = "0.3"
 blake3.workspace = true
 egui_kittest.workspace = true
 image.workspace = true
+shelfcraft-catalog.workspace = true
 shelfcraft-platform-macos.workspace = true

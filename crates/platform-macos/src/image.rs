@@ -25,7 +25,7 @@ pub fn decode(path: &Path, max: u32) -> Result<Pixels, String> {
         let ctx = CGBitmapContextCreate(rgba.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), CGImageAlphaInfo::NoneSkipLast.0).ok_or_else(bad)?;
         CGContext::draw_image(Some(&ctx), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64)), Some(&img));
         drop(ctx);
-        rgba.chunks_exact_mut(4).for_each(|c| c[3] = 255);
+        rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c[3] = 255);
         Ok(Pixels { w: w as u32, h: h as u32, rgba })
     }
 }

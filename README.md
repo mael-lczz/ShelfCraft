@@ -2,14 +2,206 @@
 
 **Sort your photos fast, where they are, offline and without an account.**
 
-ShelfCraft is a native photo library app written mostly in Rust (egui), for macOS on Apple Silicon first. It indexes photos in their own folders, never copies them into a library of its own, and lets you cull, rate and tag them from the keyboard. Ratings, labels and keywords go to XMP files next to the photos, so that other apps can read them.
+ShelfCraft is a native photo library app written mostly in Rust (egui), for macOS on Apple Silicon. It indexes photos in their own folders, never copies them into a library of its own, and lets you cull, rate and tag them from the keyboard. Ratings, labels and keywords go to XMP files next to the photos, so that other apps can read them.
 
 *[Lire en français](README.fr.md)*
 
-Version 0.1.0 is in development: there is nothing to install yet. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.1.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+
+---
+
+## Your photos are never modified
+
+ShelfCraft changes neither the contents, name, date nor location of a photo, and deletes none. For your photos, the app writes to three places only:
+
+| What | Where |
+|---|---|
+| Catalog and settings | `~/Library/Application Support/ShelfCraft` |
+| Thumbnails (rebuilt if deleted) | `~/Library/Caches/ShelfCraft` |
+| `.xmp` files | next to rated photos |
+
+Automated tests compare the hash of the photos before and after operations.
+
+## What the app does
+
+- **Formats**: RW2, CR2, CR3, DNG, HEIC, JPEG, PNG, TIFF. RAW files are shown with the JPEG preview stored in the file; ShelfCraft does not develop them.
+- **Folders in place**: add a folder and its subfolders follow. Changes made in the Finder or by another app show up by themselves.
+- **External disks**: recognized by their identifier, not their name. An unplugged disk keeps its photos, thumbnails and ratings on screen; pending XMP files are written when it comes back.
+- **Views**: grid, loupe with zoom, full screen, filmstrip, folders and info panels (histogram, capture settings, keywords).
+- **Keyboard culling**: Lightroom Classic shortcuts, customizable. Digits need no Shift on an AZERTY keyboard.
+- **Filters and sorting**: rating, flag, color, type, camera, lens, keyword, dates, name.
+- **History**: ratings, flags, colors, rotations and keywords can be undone with ⌘Z, including those set by an AI agent.
+- Interface in French and English; dark, light or system theme.
+
+The app starts in French. To switch: « Préférences… » (`⌘,`) › « Général » › « Langue de l'interface ».
+
+### Main shortcuts
+
+| Key | Action |
+|---|---|
+| `P` `X` `U` | pick, reject, remove flag |
+| `1` to `5`, `0` | stars, no stars |
+| `6` `7` `8` `9` | red, yellow, green, blue |
+| Caps Lock | while on, moves to the next photo after each rating |
+| `G` `E` `F` | grid, loupe, full screen |
+| Space, `Z` | open then zoom, 100% zoom |
+| `⌘[` `⌘]` | rotate |
+| `⌘K` | add keywords (`Place\|Paris` makes a hierarchy) |
+| `⌘F` | search by name |
+| `⌘Z` `⇧⌘Z` | undo, redo |
+
+The full list is in “Help › Keyboard shortcuts…”.
+
+## With Lightroom, LightCraft and others
+
+Ratings go to an `.xmp` file with the same name as the photo, using Lightroom Classic's fields (`xmp:Rating`, `xmp:Label`, `tiff:Orientation`, `dc:subject`, `lr:hierarchicalSubject`). Existing XMP files are read, and what ShelfCraft does not handle, such as develop settings, is left untouched.
+
+Good to know:
+
+- **Lightroom Classic only reads `.xmp` files for RAW photos** (RW2, CR2, CR3). For a JPEG, HEIC or DNG it only reads the metadata stored *inside* the file, which ShelfCraft does not touch. Ratings of those photos therefore stay invisible in Lightroom Classic until V0.6.
+- If Lightroom already knows the photo, ask it to read the XMP again: “Metadata › Read Metadata from File”.
+- A rejected photo is rated `-1`, as Lightroom does. “Picked” has no common field: LightCraft reads it, Lightroom does not.
+- LightCraft ignores the rotation written in an XMP.
+- French Lightroom expects “Rouge”, “Jaune”…: choose this in “Preferences › Metadata (XMP)”.
+- When a RAW and a JPEG share a name, `IMG_1.xmp` belongs to the RAW and `IMG_1.JPG.xmp` to the JPEG.
+
+## Build and launch
+
+There is no download yet: the app is built on your Mac (Apple Silicon). Type the commands one by one in the Terminal app.
+
+1. Install Apple's tools if you don't have them:
+
+   ```bash
+   xcode-select --install
+   ```
+
+2. Install Rust 1.95 or later from [rustup.rs](https://rustup.rs).
+3. Get the code:
+
+   ```bash
+   git clone https://github.com/mael-lczz/ShelfCraft.git
+   ```
+
+4. Enter its folder:
+
+   ```bash
+   cd ShelfCraft
+   ```
+
+5. Build the app:
+
+   ```bash
+   cargo xtask bundle
+   ```
+
+6. Open the `dist` folder, drag **ShelfCraft** to **Applications**, then double-click it.
+
+The app is signed locally, not notarized by Apple. The first time it reads certain folders or an external disk, macOS asks for permission: accept it.
+
+To run it without building the bundle: `cargo run --release`.
+
+## Connect Claude (MCP)
+
+ShelfCraft contains an MCP server: Claude can search your photos, see them in low resolution and rate them in the open app, as you watch.
+
+### The easy way
+
+1. Drag ShelfCraft to **Applications** and open it: agents remember where the app is.
+2. In the app: “Preferences…” (`⌘,`) › “AI agents (MCP)”. Installed agents are listed.
+3. Connect Claude Desktop or Claude Code.
+4. Quit Claude completely (`⌘Q`) and open it again.
+5. Ask, for example: “Find my November photos in ShelfCraft and give 4 stars to the sharpest ones”.
+
+### By hand, Claude Desktop
+
+1. In Claude's settings, “Developer” page, click “Edit Config”. Open the file `claude_desktop_config.json` with TextEdit.
+2. Add ShelfCraft. If the file already has `mcpServers`, add only the `"shelfcraft"` part.
+
+   ```json
+   {
+     "mcpServers": {
+       "shelfcraft": {
+         "command": "/Applications/ShelfCraft.app/Contents/MacOS/ShelfCraft",
+         "args": ["mcp"]
+       }
+     }
+   }
+   ```
+
+3. Save, quit Claude (`⌘Q`) and open it again.
+
+### By hand, Claude Code
+
+```bash
+claude mcp add --scope user shelfcraft -- /Applications/ShelfCraft.app/Contents/MacOS/ShelfCraft mcp
+```
+
+Then `/mcp` in Claude Code should list `shelfcraft`.
+
+### What the agent can do
+
+| Tool | Purpose |
+|---|---|
+| `get_library` | disks, folders, cameras, lenses, keywords |
+| `search_photos` | search and filter, with the filter bar's criteria |
+| `get_photos` | all metadata of a photo |
+| `view_photos` | see photos in low resolution |
+| `mark_photos` | rating, flag, color, keywords, rotation |
+| `save_metadata` | write pending XMP files |
+| `undo` | undo the last change, if an agent made it |
+
+No tool deletes, moves or modifies a photo. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app.
+
+## Privacy
+
+ShelfCraft never contacts the Internet. A connected agent, however, may pass the previews and metadata it requests on to its AI service, GPS position included.
+
+## Test and measure
+
+```bash
+cargo test --workspace
+```
+
+```bash
+cargo clippy --workspace --all-targets
+```
+
+```bash
+cargo xtask bench path/to/a/folder
+```
+
+The bench reads the folder and writes nothing to it; its catalog is temporary. Measured on a 14" MacBook Pro M5 Pro, 1,000 RW2 files on the internal disk, already in the file cache:
+
+| Measure | Result | Target |
+|---|---|---|
+| First thumbnail | 0.02 s | < 1 s |
+| 1,000 RAW files indexed with thumbnails | 1.1 s | < 20 s |
+| Loupe, 1,920 px image | 7 ms | < 50 ms |
+| Loupe, Retina screen, no preloading | 54 ms | < 50 ms |
+| Peak memory | 217 MB | |
+
+In normal use, neighboring photos are prepared in advance.
+
+## Code
+
+| Folder | Role |
+|---|---|
+| `crates/core` | Model, filters, sorting, settings, translations |
+| `crates/media` | Format reading, EXIF, previews, color, XMP |
+| `crates/catalog` | SQLite database and migrations |
+| `crates/engine` | Indexing, watching, cache, history, XMP writing |
+| `crates/platform-macos` | Disks and HEIC (Apple APIs) |
+| `crates/mcp` | MCP server, channel with the app, agent connection |
+| `crates/ui` | egui interface and end-to-end tests |
+| `apps/shelfcraft` | Launcher |
+| `xtask` | Icons, macOS bundle, bench |
+
+Technical choices are explained in [DECISIONS.md](DECISIONS.md), versions in [CHANGELOG.md](CHANGELOG.md) (both in French).
 
 ## License
 
 ShelfCraft is released under the [PolyForm Noncommercial 1.0.0](LICENSE) license. You may use, study, modify and share it for **noncommercial** purposes. Any commercial use requires permission.
+
+Third-party fonts, icons and code keep their own licenses: see [NOTICE.md](NOTICE.md).
 
 © 2026 mael_lczz

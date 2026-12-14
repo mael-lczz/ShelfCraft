@@ -64,7 +64,7 @@ impl<'a> Tiff<'a> {
         }
         let b = self.r.bytes(at + 2, n * 12).ok()?;
         let entries = b
-            .chunks_exact(12)
+            .as_chunks::<12>().0.iter()
             .map(|e| Entry { tag: self.u16([e[0], e[1]]), kind: self.u16([e[2], e[3]]), count: self.u32([e[4], e[5], e[6], e[7]]), raw: [e[8], e[9], e[10], e[11]] })
             .collect();
         // Le dernier répertoire peut finir le fichier sans pointeur.
@@ -100,8 +100,8 @@ impl<'a> Tiff<'a> {
         let Some(b) = self.bytes(e) else { return Vec::new() };
         match e.kind {
             1 | 7 => b.iter().map(|v| *v as u32).collect(),
-            3 => b.chunks_exact(2).map(|c| self.u16([c[0], c[1]]) as u32).collect(),
-            4 | 13 => b.chunks_exact(4).map(|c| self.u32([c[0], c[1], c[2], c[3]])).collect(),
+            3 => b.as_chunks::<2>().0.iter().map(|c| self.u16([c[0], c[1]]) as u32).collect(),
+            4 | 13 => b.as_chunks::<4>().0.iter().map(|c| self.u32([c[0], c[1], c[2], c[3]])).collect(),
             _ => Vec::new(),
         }
     }
@@ -111,8 +111,8 @@ impl<'a> Tiff<'a> {
         let Some(b) = self.bytes(e) else { return Vec::new() };
         let quad = |c: &[u8]| self.u32([c[0], c[1], c[2], c[3]]);
         match e.kind {
-            5 => b.chunks_exact(8).map(|c| quad(c) as f64 / quad(&c[4..]) as f64).filter(|v| v.is_finite()).collect(),
-            10 => b.chunks_exact(8).map(|c| quad(c) as i32 as f64 / quad(&c[4..]) as i32 as f64).filter(|v| v.is_finite()).collect(),
+            5 => b.as_chunks::<8>().0.iter().map(|c| quad(c) as f64 / quad(&c[4..]) as f64).filter(|v| v.is_finite()).collect(),
+            10 => b.as_chunks::<8>().0.iter().map(|c| quad(c) as i32 as f64 / quad(&c[4..]) as i32 as f64).filter(|v| v.is_finite()).collect(),
             _ => self.uints(e).into_iter().map(f64::from).collect(),
         }
     }

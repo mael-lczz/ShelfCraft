@@ -1,5 +1,6 @@
 //! Le moteur de bout en bout, sur de vrais fichiers. Chaque test vérifie à la fin que les photos
 //! n'ont changé ni de contenu ni de date.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use shelfcraft_core::settings::{HOME_VAR, XmpMode};
 use shelfcraft_core::*;

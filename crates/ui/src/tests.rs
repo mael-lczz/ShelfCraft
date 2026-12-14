@@ -331,6 +331,57 @@ fn bibliotheque_vide() {
     shot(&mut h, "vide");
 }
 
+/// Cent mille photos d'un disque débranché : l'interface doit rester sous 8 ms par image (120 Hz).
+/// Mesure en version optimisée : `cargo test --release -p shelfcraft-ui cent_mille -- --ignored --nocapture`.
+#[test]
+#[ignore = "mesure, à lancer en version optimisée"]
+fn cent_mille_photos() {
+    use shelfcraft_catalog::{Db, Write};
+    let h = harness("cent-mille", 0);
+    let H { h: first, dir, _one: one } = h;
+    drop(first);
+    let mut w = vec![Write::Volume("X".into(), "Archives".into()), Write::Source(Source { id: 1, volume: "X".into(), path: "Photos".into(), active: true })];
+    w.extend((0..100).map(|k| Write::Folder(Folder { id: k + 1, volume: "X".into(), path: if k == 0 { "Photos".into() } else { format!("Photos/{k:03}") } })));
+    w.extend((0..100_000i64).map(|k| {
+        let shot = Shot { taken: Some(1_700_000_000 + k * 37 % 9_000_000), camera: Some(["DC-S5M2", "Canon EOS 700D"][(k % 2) as usize].into()), width: 6000, height: 4000, ..Default::default() };
+        let marks = Marks { rating: (k % 6) as u8, keywords: vec![format!("Lieu|Ville {}", k % 50)], ..Default::default() };
+        let p = Photo { id: k + 1, folder: k % 100 + 1, name: format!("IMG_{k:06}.RW2"), kind: Kind::Rw2, size: 1, mtime: k, added: k, print: 0, ready: true, missing: false, error: None, shot, marks, unsaved: false, xmp_error: None };
+        Write::Photo(Box::new((p, Synced::default())))
+    }));
+    Db::open(&shelfcraft_catalog::path()).map_err(|e| e.to_string()).unwrap().write(&w).unwrap();
+    let t = Instant::now();
+    let mut h = open(dir, Vec::new(), one);
+    println!("ouverture : {:?}", t.elapsed());
+    assert_eq!(h.state().photos.len(), 100_000);
+    shot(&mut h, "cent-mille");
+    let mut times = Vec::new();
+    for k in 0..300 {
+        let m = egui::MouseWheelUnit::Point;
+        h.event(Event::PointerMoved(pos2(700.0, 400.0)));
+        h.event(Event::MouseWheel { unit: m, delta: vec2(0.0, -4000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE });
+        if k % 10 == 0 {
+            h.key_press(Key::ArrowDown);
+        }
+        h.step();
+        times.push(h.state().last_dt * 1000.0);
+    }
+    times.sort_by(f32::total_cmp);
+    println!("défilement : médiane {:.2} ms, 99 % {:.2} ms, pire {:.2} ms", times[150], times[297], times[299]);
+    for (n, f) in [("note", Filter { rating: Some((Cmp::AtLeast, 4)), ..Default::default() }), ("nom", Filter { text: "0421".into(), ..Default::default() }), ("mot-clé", Filter { keyword: Some("Lieu|Ville 7".into()), ..Default::default() })] {
+        h.state_mut().filter = f;
+        h.state_mut().stale = true;
+        h.step();
+        println!("filtre {n} : {} photos, image en {:.1} ms", h.state().photos.len(), h.state().last_dt * 1000.0);
+    }
+    run(&mut h, Cmd::ClearFilters);
+    let t = Instant::now();
+    run(&mut h, Cmd::SelectAll);
+    println!("tout sélectionner : {:?}", t.elapsed());
+    key(&mut h, Key::Num3);
+    println!("note sur 100 000 : image la plus longue {:.0} ms", h.state().last_dt * 1000.0);
+    assert!(times[297] < 8.0);
+}
+
 #[test]
 fn captures() {
     let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
