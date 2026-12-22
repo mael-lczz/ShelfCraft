@@ -431,6 +431,15 @@ pub fn update(old: Option<&[u8]>, m: &Marks, french: bool, ext: &str) -> Result<
     Ok(out.into_bytes())
 }
 
+/// Accorde l'orientation d'un XMP qui en a une. `None` : rien à changer.
+pub fn orient(old: &[u8], o: shelfcraft_core::Orientation) -> Result<Option<Vec<u8>>, String> {
+    let was = parse(old)?;
+    if was.orientation.is_none_or(|w| w == o) {
+        return Ok(None);
+    }
+    update(Some(old), &Marks { orientation: Some(o), ..was }, false, "").map(Some)
+}
+
 fn others(d: &Doc) -> Vec<(String, String, Vec<String>)> {
     const OURS: [(&str, &str); 8] = [(XMP, "Rating"), (XMP, "Label"), (TIFF, "Orientation"), (DC, "subject"), (LR, "hierarchicalSubject"), (SC, "flag"), (SC, "rating"), (LC, "flag")];
     d.props.iter().filter(|p| !OURS.contains(&(p.uri.as_str(), p.local.as_str()))).map(|p| (p.uri.clone(), p.local.clone(), p.values.clone())).collect()

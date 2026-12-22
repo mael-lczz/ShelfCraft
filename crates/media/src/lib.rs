@@ -1,4 +1,5 @@
-//! Lecture des photos : conteneurs, EXIF, aperçus, couleurs, XMP. Rien n'écrit dans une photo.
+//! Lecture des photos : conteneurs, EXIF, aperçus, couleurs, XMP. Seul `patch` prépare une écriture dans
+//! une photo, et il ne touche jamais au disque.
 #![forbid(unsafe_code)]
 
 pub mod color;
@@ -7,6 +8,7 @@ mod exif;
 mod isobmff;
 mod jpeg;
 mod meta;
+pub mod patch;
 mod probe;
 pub mod read;
 mod tiff;

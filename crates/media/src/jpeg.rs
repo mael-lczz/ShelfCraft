@@ -12,8 +12,8 @@ pub struct Info {
     pub xmp: Option<Vec<u8>>,
 }
 
-const EXIF: &[u8] = b"Exif\0\0";
-const XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+pub const EXIF: &[u8] = b"Exif\0\0";
+pub const XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 
 /// Lit les segments jusqu'aux dimensions ; `meta` : avec l'EXIF et le XMP.
 pub fn info(r: &dyn ReadAt, meta: bool) -> Option<Info> {

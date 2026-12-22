@@ -1,6 +1,7 @@
 //! Conteneur ISOBMFF : CR3 de Canon et HEIC.
 
 use crate::read::{Part, ReadAt};
+use crate::patch::Splice;
 use crate::{exif, probe::Preview, tiff::Tiff};
 use shelfcraft_core::Shot;
 
@@ -142,6 +143,7 @@ pub fn heic(r: &dyn ReadAt, s: &mut Shot) -> Option<Found> {
     let mut out = Found::default();
     let items = items(r, find(&meta, b"iinf")?);
     let places = places(r, find(&meta, b"iloc")?).unwrap_or_default();
+    let described = main_xmp(r, &meta);
     for (id, at, len) in places {
         let Some((_, kind, mime)) = items.iter().find(|i| i.0 == id) else { continue };
         if len > 16 << 20 {
@@ -153,7 +155,7 @@ pub fn heic(r: &dyn ReadAt, s: &mut Shot) -> Option<Found> {
             if let Some(b) = b.get(skip..) {
                 exif::block(b, s);
             }
-        } else if kind == b"mime" && mime.starts_with("application/rdf+xml") {
+        } else if kind == b"mime" && mime.starts_with("application/rdf+xml") && described == Some(id) {
             out.xmp = r.bytes(at, len as usize).ok();
         }
     }
@@ -226,6 +228,220 @@ fn places(r: &dyn ReadAt, iloc: &Atom) -> Option<Vec<(u32, u64, u64)>> {
             }
         }
     }
+    Some(out)
+}
+
+// --- Écrire un XMP dans un HEIC --------------------------------------------------------------------
+
+/// Un élément de `iloc`, avec la place de chaque nombre.
+struct Spot {
+    id: u32,
+    method: u64,
+    base: (usize, u64),
+    /// Place et valeur : position, longueur.
+    extents: Vec<((usize, u64), (usize, u64))>,
+}
+
+struct Iloc {
+    version: u8,
+    /// Octets de chaque nombre : position, longueur, base, numéro.
+    sizes: [usize; 4],
+    /// Place du nombre d'éléments, et sa taille.
+    count: (usize, usize),
+    list: Vec<Spot>,
+}
+
+fn number(b: &[u8]) -> u64 {
+    b.iter().fold(0, |v, c| v << 8 | *c as u64)
+}
+/// `None` si le nombre n'y tient pas.
+fn digits(v: u64, size: usize) -> Option<Vec<u8>> {
+    (size == 8 || size < 8 && v >> (size * 8) == 0).then(|| v.to_be_bytes()[8 - size..].to_vec())
+}
+
+fn iloc(d: &[u8], a: &Atom) -> Option<Iloc> {
+    let mut at = a.at as usize;
+    let end = (a.at + a.len) as usize;
+    let mut take = |n: usize| -> Option<(usize, u64)> {
+        let v = (at, number(d.get(at..at + n).filter(|_| at + n <= end)?));
+        at += n;
+        Some(v)
+    };
+    let version = (take(4)?.1 >> 24) as u8;
+    let s = take(2)?.1;
+    let sizes = [12, 8, 4, 0].map(|k| (s >> k & 15) as usize);
+    let wide = if version < 2 { 2 } else { 4 };
+    let count = take(wide)?;
+    let mut list = Vec::new();
+    for _ in 0..count.1 {
+        let id = take(wide)?.1 as u32;
+        let method = if version > 0 { take(2)?.1 & 15 } else { 0 };
+        take(2)?;
+        let base = take(sizes[2])?;
+        let mut extents = Vec::new();
+        for _ in 0..take(2)?.1 {
+            if version > 0 {
+                take(sizes[3])?;
+            }
+            extents.push((take(sizes[0])?, take(sizes[1])?));
+        }
+        list.push(Spot { id, method, base, extents });
+    }
+    (version <= 2 && at == end).then_some(Iloc { version, sizes, count: (count.0, wide), list })
+}
+
+/// Élément XMP qui décrit l'image principale. Un HEIC d'iPhone en a d'autres, pour la carte HDR ou la
+/// profondeur : les lire ou les écrire à sa place serait faux.
+fn main_xmp(r: &dyn ReadAt, meta: &[Atom]) -> Option<u32> {
+    let list: Vec<u32> = items(r, find(meta, b"iinf")?).into_iter().filter(|i| &i.1 == b"mime" && i.2.starts_with("application/rdf+xml")).map(|i| i.0).collect();
+    let main = primary(r, meta)?;
+    let mut linked = Vec::new();
+    if let Some(a) = find(meta, b"iref") {
+        let n = if r.bytes(a.at, 1).ok()?[0] == 0 { 2 } else { 4 };
+        for l in inside(r, a, 4).iter().filter(|l| &l.kind == b"cdsc") {
+            let b = r.bytes(l.at, l.len as usize).ok()?;
+            let from = number(b.get(..n)?) as u32;
+            let to = b.get(n + 2..)?.chunks_exact(n).map(|c| number(c) as u32);
+            linked.extend(to.map(|t| (from, t)));
+        }
+    }
+    let of = |id: u32| linked.iter().filter(move |l| l.0 == id).map(|l| l.1);
+    list.iter().copied().find(|id| of(*id).any(|t| t == main)).or_else(|| list.iter().copied().find(|id| of(*id).next().is_none()))
+}
+
+fn primary(r: &dyn ReadAt, meta: &[Atom]) -> Option<u32> {
+    let a = find(meta, b"pitm")?;
+    let n = if r.bytes(a.at, 1).ok()?[0] == 0 { 2 } else { 4 };
+    r.bytes(a.at + 4, n).ok().map(|b| number(&b) as u32)
+}
+
+/// XMP d'un HEIC : son élément, et ses octets.
+pub fn heic_xmp(r: &dyn ReadAt) -> Option<(u32, Vec<u8>)> {
+    let meta = inside(r, find(&atoms(r, 0, r.size()), b"meta")?, 4);
+    let id = main_xmp(r, &meta)?;
+    let (_, at, len) = places(r, find(&meta, b"iloc")?)?.into_iter().find(|p| p.0 == id)?;
+    Some((id, r.bytes(at, len as usize).ok()?))
+}
+
+/// Pose `new` comme XMP du fichier. Les données vont à la fin ; les images ne changent pas, et leurs
+/// positions suivent. `None` : forme inattendue.
+pub fn put_xmp(d: &[u8], new: &[u8]) -> Option<Vec<Splice>> {
+    let top = atoms(&d, 0, d.len() as u64);
+    // Des blocs qui remplissent tout le fichier, sans séquence d'images, et une longueur écrite pour
+    // chacun : c'est ce que font les appareils photo.
+    let last = top.last()?;
+    let sized = |a: &Atom| -> bool { (a.at as usize).checked_sub(8).and_then(|k| d.get(k..k + 4)).is_some_and(|b| number(b) == a.len + 8) };
+    if last.at + last.len != d.len() as u64 || find(&top, b"moov").is_some() || d.get(last.at as usize - 8..last.at as usize - 4) == Some(&[0; 4]) {
+        return None;
+    }
+    let meta = find(&top, b"meta").filter(|m| sized(m))?;
+    let kids = inside(&d, meta, 4);
+    let (info, loc) = (find(&kids, b"iinf").filter(|a| sized(a))?, find(&kids, b"iloc").filter(|a| sized(a))?);
+    let table = iloc(d, loc)?;
+    let mut tail = (new.len() as u32 + 8).to_be_bytes().to_vec();
+    tail.extend(b"mdat");
+    tail.extend(new);
+    let eof = d.len() as u64;
+    let mut out = Vec::new();
+
+    if let Some((id, old)) = heic_xmp(&d) {
+        let s = table.list.iter().find(|s| s.id == id && s.method == 0 && s.extents.len() == 1)?;
+        let (off, len) = s.extents[0];
+        out.push(Splice { at: len.0 as u64, cut: table.sizes[1] as u64, put: digits(new.len() as u64, table.sizes[1])? });
+        if new.len() <= old.len() {
+            // Il tient dans l'ancienne place ; le reste devient des espaces, hors de l'élément.
+            let mut put = new.to_vec();
+            put.resize(old.len(), b' ');
+            out.push(Splice { at: s.base.1 + off.1, cut: old.len() as u64, put });
+        } else {
+            out.push(Splice { at: off.0 as u64, cut: table.sizes[0] as u64, put: digits((eof + 8).checked_sub(s.base.1)?, table.sizes[0])? });
+            out.push(Splice { at: eof, cut: 0, put: tail });
+        }
+        return Some(out);
+    }
+
+    // Un nouvel élément : sa fiche, sa place, et son lien avec l'image principale.
+    let id = items(&d, info).iter().map(|i| i.0).chain(table.list.iter().map(|s| s.id)).max()? + 1;
+    let short = u16::try_from(id).ok()?;
+    let main = primary(&d, &kids)? as u64;
+    let boxed = |kind: &[u8; 4], body: &[u8]| -> Vec<u8> {
+        let mut v = (body.len() as u32 + 8).to_be_bytes().to_vec();
+        v.extend(kind);
+        v.extend(body);
+        v
+    };
+    let mut body = vec![2, 0, 0, 1];
+    body.extend(short.to_be_bytes());
+    body.extend(b"\0\0mime\0application/rdf+xml\0");
+    let card = boxed(b"infe", &body);
+
+    let many = if d.get(info.at as usize)? == &0 { 2 } else { 4 };
+    let at = info.at as usize + 4;
+    out.push(Splice { at: at as u64, cut: many as u64, put: digits(number(d.get(at..at + many)?) + 1, many)? });
+    out.push(Splice { at: table.count.0 as u64, cut: table.count.1 as u64, put: digits(table.list.len() as u64 + 1, table.count.1)? });
+
+    let link = |wide: bool| {
+        let mut b = Vec::new();
+        for (v, small) in [(id as u64, false), (1, true), (main, false)] {
+            b.extend(&v.to_be_bytes()[if wide && !small { 4 } else { 6 }..]);
+        }
+        boxed(b"cdsc", &b)
+    };
+    let (refs, refs_at, refs_grow) = match find(&kids, b"iref") {
+        Some(a) if sized(a) => {
+            let b = link(d.get(a.at as usize)? != &0);
+            let n = b.len();
+            (b, a.at + a.len, Some((a, n)))
+        }
+        Some(_) => return None,
+        None => {
+            let mut b = vec![0; 4];
+            b.extend(link(false));
+            (boxed(b"iref", &b), meta.at + meta.len, None)
+        }
+    };
+    // Une place de plus dans `iloc`, au même format que les autres.
+    let row = |offset: u64| -> Option<Vec<u8>> {
+        let mut r = digits(id as u64, if table.version < 2 { 2 } else { 4 })?;
+        if table.version > 0 {
+            r.extend([0, 0]);
+        }
+        r.extend([0, 0]);
+        r.extend(vec![0; table.sizes[2]]);
+        r.extend([0, 1]);
+        if table.version > 0 {
+            r.extend(vec![0; table.sizes[3]]);
+        }
+        r.extend(digits(offset, table.sizes[0]).filter(|o| !o.is_empty())?);
+        r.extend(digits(new.len() as u64, table.sizes[1]).filter(|o| !o.is_empty())?);
+        Some(r)
+    };
+    let entry = row(0)?.len();
+    let delta = (card.len() + entry + refs.len()) as u64;
+    let after = meta.at + meta.len;
+    for s in table.list.iter().filter(|s| s.method == 0) {
+        let starts: Vec<bool> = s.extents.iter().map(|e| s.base.1 + e.0.1 >= after).collect();
+        if starts.iter().all(|m| !m) {
+            continue;
+        }
+        if s.base.1 > 0 {
+            if !starts.iter().all(|m| *m) {
+                return None;
+            }
+            out.push(Splice { at: s.base.0 as u64, cut: table.sizes[2] as u64, put: digits(s.base.1 + delta, table.sizes[2])? });
+        } else {
+            for (e, _) in s.extents.iter().zip(&starts).filter(|x| *x.1) {
+                out.push(Splice { at: e.0.0 as u64, cut: table.sizes[0] as u64, put: digits(e.0.1 + delta, table.sizes[0]).filter(|o| !o.is_empty())? });
+            }
+        }
+    }
+    for (a, n) in [(info, card.len()), (loc, entry), (meta, delta as usize)].into_iter().chain(refs_grow) {
+        out.push(Splice { at: a.at - 8, cut: 4, put: digits(a.len + 8 + n as u64, 4)? });
+    }
+    out.push(Splice { at: info.at + info.len, cut: 0, put: card });
+    out.push(Splice { at: loc.at + loc.len, cut: 0, put: row(eof + delta + 8)? });
+    out.push(Splice { at: refs_at, cut: 0, put: refs });
+    out.push(Splice { at: eof, cut: 0, put: tail });
     Some(out)
 }
 
