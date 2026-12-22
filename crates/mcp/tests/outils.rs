@@ -51,7 +51,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "list_rule_sets", "save_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "list_operations", "undo_operation", "undo"], "aucun outil ne supprime une photo");
+    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "list_rule_sets", "save_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "make_frames", "frames_status", "undo"], "aucun outil ne supprime une photo");
 
     let lib = &call(&mut s, "get_library", json!({})).unwrap()[0];
     assert_eq!(lib["photos"], 4);
@@ -62,6 +62,29 @@ fn par_le_canal_de_l_app() {
     let all = &call(&mut s, "search_photos", json!({"sort": "name", "limit": 3})).unwrap()[0];
     assert_eq!((all["total"].as_u64(), all["next_offset"].as_u64()), (Some(4), Some(3)));
     let ids: Vec<Value> = all["photos"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+
+    // Cadres : voir, régler, proposer ; rien ne s'écrit sans accord.
+    let presets = &call(&mut s, "list_frame_presets", json!({})).unwrap()[0];
+    assert_eq!(presets["models"].as_array().unwrap().len(), 6);
+    let change = json!({"bottom": 30, "output": {"ratio": {"fixed": [1, 1]}, "long": 800}});
+    let v = call(&mut s, "preview_frame", json!({"photo_id": ids[0], "preset": "band", "changes": change, "text": "kato"})).unwrap();
+    assert_eq!((v[0]["width"].as_u64(), v[0]["height"].as_u64(), v[1]["type"].as_str()), (Some(800), Some(800), Some("image")));
+    assert!(call(&mut s, "preview_frame", json!({"photo_id": ids[0], "changes": {"botom": 3}})).unwrap_err().contains("botom"));
+    assert!(call(&mut s, "preview_frame", json!({"photo_id": ids[0], "preset": "absent"})).is_err());
+    call(&mut s, "save_frame_preset", json!({"name": "Site", "changes": change, "author": "kato"})).unwrap();
+    assert!(call(&mut s, "save_frame_preset", json!({"name": "Site"})).is_err(), "un nom pris n'est pas remplacé sans le dire");
+    assert_eq!(engine.frame_preset("Site").unwrap().author, "kato");
+    let out = dir.join("Cadres");
+    assert!(call(&mut s, "make_frames", json!({"photo_ids": ids, "preset": "Site"})).unwrap_err().contains("folder"));
+    assert!(call(&mut s, "make_frames", json!({"photo_ids": ids, "preset": "Site", "folder": out})).is_err(), "personne pour accepter");
+    engine.can_confirm(true);
+    assert_eq!(call(&mut s, "make_frames", json!({"photo_ids": ids, "preset": "Site", "folder": out})).unwrap()[0]["status"], "waiting_for_user");
+    assert_eq!(call(&mut s, "frames_status", json!({})).unwrap()[0]["current"]["status"], "waiting_for_user");
+    assert!(!out.exists());
+    engine.refuse_frames();
+    engine.requests();
+    engine.can_confirm(false);
+    assert_eq!(call(&mut s, "frames_status", json!({})).unwrap()[0]["current"]["status"], "refused_by_user");
 
     let seen = call(&mut s, "view_photos", json!({"photo_ids": [ids[0]], "size": 200})).unwrap();
     assert_eq!((seen[1]["type"].as_str(), seen[1]["mimeType"].as_str()), (Some("image"), Some("image/jpeg")));

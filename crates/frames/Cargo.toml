@@ -1,0 +1,21 @@
+[package]
+name = "shelfcraft-frames"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+shelfcraft-core.workspace = true
+shelfcraft-media.workspace = true
+resvg.workspace = true
+skrifa.workspace = true
+harfrust.workspace = true
+image.workspace = true
+webp.workspace = true
+ravif.workspace = true
+avif-serialize.workspace = true
+rgb.workspace = true
+imgref.workspace = true

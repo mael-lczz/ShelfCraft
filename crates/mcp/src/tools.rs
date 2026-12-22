@@ -58,6 +58,7 @@ pub fn definitions() -> Value {
         "name": s(tr("Texte contenu dans le nom du fichier.")),
         "query": s(tr("Mots cherchés partout : nom, mots-clés, boîtier, objectif, dossier, collection. Tous doivent y être.")),
     });
+    let change = json!({"type": "object", "description": tr("Réglages à changer, avec les noms de champs de list_frame_presets : {\"bottom\": 30, \"output\": {\"ratio\": {\"fixed\": [4, 5]}}}. La liste lines est remplacée en entier.")});
     let mut search = json!({
         "folder_id": int(tr("Dossier, sous-dossiers compris (id de get_library).")),
         "volume_id": s(tr("Disque (id de get_library).")),
@@ -160,6 +161,36 @@ pub fn definitions() -> Value {
         tool("apply_simulation", tr("Proposer un rangement"), false, tr("Propose d'appliquer la dernière simulation. L'utilisateur voit le nombre de fichiers et accepte ou refuse dans l'app ; tout peut être annulé."), json!({"simulation_id": int(tr("Numéro donné par simulate_rules ou simulate_move."))}), &["simulation_id"]),
         tool("list_operations", tr("Journal des rangements"), true, tr("Rangement en cours ou dernier rangement, réponse de l'utilisateur, et journal."), json!({}), &[]),
         tool("undo_operation", tr("Annuler un rangement"), false, tr("Demande à l'utilisateur de remettre à leur place les photos d'un rangement, même ancien."), json!({"operation_id": int(tr("Rangement (id de list_operations)."))}), &["operation_id"]),
+        tool("list_frame_presets", tr("Voir les cadres"), true, tr("Modèles de cadre fournis et préréglages de l'utilisateur, avec tous leurs réglages. Sert de référence pour changes."), json!({}), &[]),
+        tool("preview_frame", tr("Voir un cadre"), true, tr("Montre une photo encadrée, sans rien écrire : pour vérifier avant make_frames."), json!({
+            "photo_id": int(tr("Photo (id de search_photos).")),
+            "preset": s(tr("Préréglage ou modèle (list_frame_presets) ; polaroid si absent.")),
+            "changes": change,
+            "author": s(tr("Valeur de {author}.")),
+            "place": s(tr("Valeur de {place}.")),
+            "text": s(tr("Valeur de {text}, texte libre.")),
+            "use_raw_exif": {"type": "boolean", "description": tr("Si la photo n'a plus ses informations de prise de vue, reprend celles du RAW de même nom.")},
+        }), &["photo_id"]),
+        tool("save_frame_preset", tr("Enregistrer un cadre"), false, tr("Enregistre un préréglage de cadre à partir d'un autre et de changes. N'écrit aucune image."), json!({
+            "name": s(tr("Nom du préréglage.")),
+            "preset": s(tr("Préréglage ou modèle (list_frame_presets) ; polaroid si absent.")),
+            "changes": change,
+            "author": s(tr("Valeur de {author}.")),
+            "place": s(tr("Valeur de {place}.")),
+            "text": s(tr("Valeur de {text}, texte libre.")),
+            "replace": {"type": "boolean", "description": tr("Remplacer le préréglage de ce nom. Sans cela, un nom déjà pris est refusé.")},
+        }), &["name"]),
+        tool("make_frames", tr("Proposer des cadres"), false, tr("Propose de créer une image encadrée par photo, dans un dossier. L'utilisateur accepte ou refuse dans l'app ; frames_status donne la réponse. Ce sont de nouveaux fichiers : aucun fichier existant n'est remplacé."), json!({
+            "photo_ids": ids,
+            "preset": s(tr("Préréglage ou modèle (list_frame_presets) ; polaroid si absent.")),
+            "changes": change,
+            "author": s(tr("Valeur de {author}.")),
+            "place": s(tr("Valeur de {place}.")),
+            "text": s(tr("Valeur de {text}, texte libre.")),
+            "folder": s(tr("Dossier de sortie, chemin complet ; celui du préréglage si absent.")),
+            "use_raw_exif": {"type": "boolean", "description": tr("Si la photo n'a plus ses informations de prise de vue, reprend celles du RAW de même nom.")},
+        }), &["photo_ids"]),
+        tool("frames_status", tr("Suivre les cadres"), true, tr("Réponse de l'utilisateur, avancement et fichiers créés par le dernier export de cadres."), json!({}), &[]),
         tool("undo", tr("Annuler"), false, tr("Annule la dernière modification si elle vient d'un agent."), json!({}), &[]),
     ])
 }
@@ -339,6 +370,11 @@ pub fn call(e: &Engine, name: &str, args: &Value) -> Res<Reply> {
         "apply_simulation" => crate::sort::apply(e, parse(args)?),
         "list_operations" => crate::sort::operations(e),
         "undo_operation" => crate::sort::undo(e, parse(args)?),
+        "list_frame_presets" => crate::frames::list(e),
+        "preview_frame" => crate::frames::preview(e, parse(args)?),
+        "save_frame_preset" => crate::frames::save(e, parse(args)?),
+        "make_frames" => crate::frames::make(e, parse(args)?),
+        "frames_status" => crate::frames::status(e),
         "undo" => Ok(vec![Content::Json(json!({"undone": e.undo_agent()?}))]),
         _ => Err(tf!("Outil inconnu : {nom}", nom = name)),
     }

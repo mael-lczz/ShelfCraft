@@ -17,6 +17,8 @@ pub enum Request {
     /// Appliquer un rangement déjà simulé.
     Sort(Arc<crate::Sim>),
     UndoOperation(i64),
+    /// Créer des images encadrées.
+    Frames(Box<crate::FrameJob>),
 }
 
 /// Groupe d'une photo à l'écran : ses photos dans l'ordre, et s'il est ouvert.

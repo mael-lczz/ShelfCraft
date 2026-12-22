@@ -15,6 +15,8 @@ pub enum Cmd {
     SortFiles,
     MoveTo,
     Operations,
+    Frames,
+    ExportFrames,
     Rescan,
     SaveMetadata,
     Reveal,
@@ -178,6 +180,8 @@ pub fn default_shortcut(cmd: &Cmd) -> Option<KeyboardShortcut> {
         Cmd::Import => (CMD_SHIFT, Key::I),
         Cmd::SortFiles => (CMD_SHIFT, Key::R),
         Cmd::MoveTo => (CMD_SHIFT, Key::M),
+        Cmd::Frames => (CMD_SHIFT, Key::F),
+        Cmd::ExportFrames => (CMD_SHIFT, Key::E),
         Cmd::SaveMetadata => (CMD, Key::S),
         Cmd::Reveal => (CMD, Key::R),
         Cmd::Settings => (CMD, Key::Comma),
@@ -256,7 +260,7 @@ pub fn bindable() -> Vec<Cmd> {
     v.extend(crate::docks::Pane::PANELS.map(Pane));
     v.extend((0..BUILTIN.len()).map(Space));
     v.extend([SaveSpace, ResetSpace, NewCollection, NewSmart, NewSet, ExportCollections, ImportCollections, Stack, Unstack, StackToggle, StackCover, StacksOpen, StacksClose, Pairs]);
-    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
+    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, Frames, ExportFrames, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
     v.extend(SortKey::ALL.map(Sort));
     v.push(SortReverse);
     v
@@ -270,6 +274,8 @@ pub fn label(cmd: &Cmd) -> String {
         Cmd::SortFiles => tr("Ranger par règles…"),
         Cmd::MoveTo => tr("Déplacer vers un dossier…"),
         Cmd::Operations => tr("Journal des rangements…"),
+        Cmd::Frames => tr("Cadres"),
+        Cmd::ExportFrames => tr("Exporter les cadres…"),
         Cmd::Rescan => tr("Actualiser les dossiers"),
         Cmd::SaveMetadata => tr("Enregistrer les métadonnées"),
         Cmd::Reveal => tr("Montrer dans le Finder"),
@@ -384,7 +390,7 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
         spaces.push(Entry::Sub(tr("Supprimer un espace").into(), own));
     }
     vec![
-        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::SortFiles), i(Cmd::MoveTo), i(Cmd::Operations), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::NewCollection), i(Cmd::NewSmart), i(Cmd::NewSet), i(Cmd::ExportCollections), i(Cmd::ImportCollections), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
+        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::SortFiles), i(Cmd::MoveTo), i(Cmd::Operations), Sep, i(Cmd::Frames), i(Cmd::ExportFrames), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::NewCollection), i(Cmd::NewSmart), i(Cmd::NewSet), i(Cmd::ExportCollections), i(Cmd::ImportCollections), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
         (Top::Edit, tr("Édition"), vec![step(Cmd::Undo, &st.undo), step(Cmd::Redo, &st.redo), Sep, i(Cmd::SelectAll), i(Cmd::Deselect), Sep, i(Cmd::Search)]),
         (
             Top::Photo,

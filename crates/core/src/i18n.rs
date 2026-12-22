@@ -234,7 +234,7 @@ mod tests {
     fn tout_est_traduit() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut keys: Vec<String> = Vec::new();
-        for dir in ["core/src", "media/src", "catalog/src", "engine/src", "mcp/src", "ui/src", "platform-macos/src"] {
+        for dir in ["core/src", "media/src", "catalog/src", "frames/src", "engine/src", "mcp/src", "ui/src", "platform-macos/src"] {
             for f in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
                 let p = f.path();
                 if p.ends_with("tests.rs") || p.ends_with("i18n.rs") {

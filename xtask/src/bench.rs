@@ -92,8 +92,37 @@ fn measure(dir: &Path) -> Result {
             println!("loupe {name:<22} {m:.0} ms (95 % sous {w:.0} ms), sans préchargement");
         }
     }
+    frames(&e, &some[..some.len().min(8)])?;
     let at = Instant::now();
     let v = e.library().view(&Scope::All, &Filter::default(), Sort::default());
     println!("trier et filtrer {}      {:.1} ms", v.len(), at.elapsed().as_secs_f64() * 1e3);
+    Ok(())
+}
+
+/// Aperçu d'un cadre, puis un curseur qui bouge ; et export de quelques photos.
+fn frames(e: &Engine, ids: &[PhotoId]) -> Result {
+    use shelfcraft_core::frame::Frame;
+    use shelfcraft_engine::{FrameAsk, FrameJob};
+    let (mut first, mut again) = (Vec::new(), Vec::new());
+    for id in ids {
+        for k in 0..4 {
+            let at = Instant::now();
+            let frame = Frame { bottom: 20.0 + k as f32, ..Default::default() };
+            e.frame_picture(&FrameAsk { photo: *id, frame, side: 1400, borrow: false })?;
+            if k == 0 { &mut first } else { &mut again }.push(at.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    let middle = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or_default()
+    };
+    println!("cadre, aperçu            {:.0} ms, puis {:.0} ms à chaque réglage", middle(&mut first), middle(&mut again));
+    let folder = shelfcraft_core::settings::data_dir().join("cadres-mesure");
+    let at = Instant::now();
+    e.export_frames(FrameJob { photos: ids.to_vec(), frame: Frame::default(), folder, borrow: false }, false)?;
+    while e.framing() {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    println!("cadre, export 2 048 px   {:.0} ms par photo", at.elapsed().as_secs_f64() * 1e3 / ids.len().max(1) as f64);
     Ok(())
 }

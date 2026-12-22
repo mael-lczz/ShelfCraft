@@ -9,6 +9,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
 use shelfcraft_core::settings::{HOME_VAR, Theme, XmpMode};
 use shelfcraft_core::*;
+use shelfcraft_core::frame::Frame as Frame2;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -1208,6 +1209,147 @@ fn captures_rangement() {
         shot(&mut h, &format!("v4-confirmation{tag}"));
         key(&mut h, Key::Escape);
         h.state_mut().close_sort();
+    }
+    i18n::set_ui(Lang::FR);
+}
+
+// --- Cadres --------------------------------------------------------------------------------------------
+
+fn framed(h: &mut H) {
+    let t = Instant::now();
+    loop {
+        settle(h);
+        if !h.state().engine.framing() {
+            return;
+        }
+        assert!(t.elapsed() < Duration::from_secs(40), "export trop long");
+    }
+}
+
+#[test]
+fn cadres_du_reglage_a_l_export() {
+    use crate::docks::Pane;
+    let mut h = harness("cadres", 4);
+    let before = tree(&h);
+    let out = h.dir.join("Cadres");
+    std::fs::create_dir_all(&out).unwrap();
+    run(&mut h, Cmd::Frames);
+    settle(&mut h);
+    assert!(h.state().mode == Mode::Frames && h.state().pane_open(Pane::Frame));
+    let shape = |h: &H| h.get_by_label("Aperçu du cadre").rect();
+    let first = shape(&h);
+    // Un autre modèle : l'aperçu suit tout de suite.
+    h.get_by_label("Texte sur la photo").click();
+    settle(&mut h);
+    assert!((shape(&h).aspect_ratio() - 1.5).abs() < 0.02 && shape(&h) != first, "{}", shape(&h).aspect_ratio());
+    h.get_by_label("Bandeau noir").click();
+    settle(&mut h);
+    // Les flèches passent d'une photo à l'autre, les notes marchent toujours.
+    let a = active(&h);
+    key(&mut h, Key::ArrowRight);
+    settle(&mut h);
+    assert_ne!(active(&h), a);
+    key(&mut h, Key::Num4);
+    assert_eq!(marks(&h, active(&h)).rating, 4);
+    // Une variable inconnue est signalée dès la frappe.
+    h.state_mut().settings.frame.lines[0].text = "{truc}".into();
+    h.run_steps(3);
+    assert!(h.query_by_label("Variable inconnue : {truc}").is_some());
+    h.state_mut().settings.frame.lines[0].text = "Vosges · {nom}".into();
+    h.state_mut().settings.frame.output.folder = Some(out.clone());
+    // Enregistrer un préréglage, le modifier, y revenir.
+    h.get_by_label("Enregistrer le préréglage").click();
+    h.run_steps(3);
+    h.event(Event::Text("Mon site".into()));
+    h.run_steps(2);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().engine.frame_presets().len(), 1);
+    let kept = h.state().settings.frame.clone();
+    h.state_mut().settings.frame.bottom = 40.0;
+    h.run_steps(3);
+    assert!(h.query_all_by_value("Mon site (modifié)").next().is_some() || h.query_all_by_label_contains("Mon site (modifié)").next().is_some());
+    h.get_by_label("Autres actions").click();
+    h.run_steps(4);
+    h.get_by_label("Revenir au préréglage enregistré").click();
+    h.run_steps(4);
+    assert_eq!(h.state().settings.frame, kept);
+    // Exporter toute la sélection.
+    h.state_mut().selected = h.state().photos.iter().copied().collect();
+    h.run_steps(3);
+    h.get_by_label("Exporter 4 cadres").click();
+    h.run_steps(3);
+    framed(&mut h);
+    let files = photos(&out);
+    assert_eq!(files.len(), 4, "{:?}", h.state().engine.frame_state());
+    assert!(files.iter().all(|f| f.0.to_string_lossy().ends_with("_cadre.jpg")));
+    assert!(h.query_by_label("Montrer les 4 images créées").is_some());
+    let i = image::open(&files[0].0).unwrap();
+    assert_eq!(i.width().max(i.height()), 2048);
+    // Le réglage survit à un redémarrage ; les photos n'ont pas bougé.
+    h.state().engine.save_metadata_now();
+    h.state_mut().keep_frame();
+    assert_eq!(tree(&h), before);
+    assert_eq!(Settings::load().frame, kept);
+    run(&mut h, Cmd::Space(0));
+    assert!(h.state().mode == Mode::Grid && !h.state().pane_open(Pane::Frame));
+}
+
+#[test]
+fn cadres_demandes_par_un_agent() {
+    let mut h = harness("cadres-agent", 2);
+    let e = h.state().engine.clone();
+    let out = h.dir.join("Agent");
+    let job = shelfcraft_engine::FrameJob { photos: h.state().photos.clone(), frame: Default::default(), folder: out.clone(), borrow: false };
+    e.ask_frames(job.clone()).unwrap();
+    h.run_steps(4);
+    key(&mut h, Key::Enter);
+    assert!(h.state().dialogs.len() == 1 && !out.exists(), "Entrée ne suffit pas");
+    press(&mut h, "Refuser");
+    assert!(e.frame_state().unwrap().phase == shelfcraft_engine::Phase::Refused && !out.exists());
+    e.ask_frames(job).unwrap();
+    h.run_steps(4);
+    press(&mut h, "Créer 2 images");
+    framed(&mut h);
+    assert_eq!(photos(&out).len(), 2);
+}
+
+#[test]
+fn captures_cadres() {
+    let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
+    let mut h = harness("captures5", 0);
+    let photos = borrowed(&h, &photos);
+    h.state_mut().add_folders(std::slice::from_ref(&photos));
+    settle(&mut h);
+    let e = h.state().engine.clone();
+    let svg = h.dir.join("Apple.svg");
+    std::fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="#0a7d75"/><path d="M25 65 45 35 58 52 66 42 80 65Z" fill="#fff"/></svg>"##).unwrap();
+    e.import_logo(&svg).unwrap();
+    e.save_frame_preset(None, Frame2 { name: "Mon site".into(), ..frame::model(frame::Model::Band) }).unwrap();
+    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        h.state_mut().settings.theme = theme;
+        let ctx = h.ctx.clone();
+        crate::theme::choose(&ctx, theme);
+        h.state_mut().settings.frame = frame::model(frame::Model::Polaroid);
+        run(&mut h, Cmd::Frames);
+        settle(&mut h);
+        shot(&mut h, &format!("v5-cadre{tag}"));
+        h.get_by_label(if lang == "fr" { "Régler la ligne 1" } else { "Adjust line 1" }).click();
+        h.state_mut().settings.frame = Frame2 { fill: frame::Fill::Pale, ..frame::model(frame::Model::Band) };
+        h.state_mut().settings.frame.output.ratio = frame::Ratio::Fixed(4.0, 5.0);
+        key(&mut h, Key::ArrowRight);
+        settle(&mut h);
+        shot(&mut h, &format!("v5-bandeau{tag}"));
+        let c = h.get_by_label(if lang == "fr" { "Cadre" } else { "Frame" }).rect().center() + vec2(0.0, 300.0);
+        h.event(Event::PointerMoved(c));
+        h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -4000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE });
+        h.run_steps(30);
+        settle(&mut h);
+        shot(&mut h, &format!("v5-sortie{tag}"));
+        h.state_mut().dialogs.push(crate::dialogs::Dialog::Logos);
+        h.run_steps(4);
+        shot(&mut h, &format!("v5-logos{tag}"));
+        key(&mut h, Key::Escape);
     }
     i18n::set_ui(Lang::FR);
 }

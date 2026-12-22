@@ -23,5 +23,6 @@ objc2-quartz-core = "0.3"
 [dev-dependencies]
 shelfcraft-engine.workspace = true
 shelfcraft-media.workspace = true
+shelfcraft-frames.workspace = true
 blake3.workspace = true
 image.workspace = true

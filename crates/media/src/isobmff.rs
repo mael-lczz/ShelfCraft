@@ -160,6 +160,24 @@ pub fn heic(r: &dyn ReadAt, s: &mut Shot) -> Option<Found> {
     Some(out)
 }
 
+/// Bloc EXIF d'un HEIC.
+pub fn heic_exif(r: &dyn ReadAt) -> Option<Vec<u8>> {
+    let meta = inside(r, find(&atoms(r, 0, r.size()), b"meta")?, 4);
+    let items = items(r, find(&meta, b"iinf")?);
+    let (_, at, len) = places(r, find(&meta, b"iloc")?)?.into_iter().find(|p| p.2 < 16 << 20 && items.iter().any(|i| i.0 == p.0 && &i.1 == b"Exif"))?;
+    let b = r.bytes(at, len as usize).ok()?;
+    let skip = u32::from_be_bytes(b.get(..4)?.try_into().ok()?) as usize + 4;
+    b.get(skip..).map(<[u8]>::to_vec)
+}
+
+/// Répertoires d'un CR3 : 1 principal, 2 prise de vue, 4 GPS ; position et longueur.
+pub fn cr3_blocks(r: &dyn ReadAt) -> Vec<(u8, u64, u64)> {
+    let top = atoms(r, 0, r.size());
+    let Some(moov) = find(&top, b"moov").map(|m| inside(r, m, 0)) else { return Vec::new() };
+    let Some(c) = moov.iter().find(|a| a.uuid == Some(CANON)) else { return Vec::new() };
+    inside(r, c, 0).iter().filter(|a| a.kind.starts_with(b"CMT") && matches!(a.kind[3], b'1' | b'2' | b'4')).map(|a| (a.kind[3] - b'0', a.at, a.len)).collect()
+}
+
 /// Identifiant, type et type MIME de chaque élément.
 fn items(r: &dyn ReadAt, iinf: &Atom) -> Vec<(u32, [u8; 4], String)> {
     let v = r.bytes(iinf.at, 1).map_or(0, |b| b[0]);

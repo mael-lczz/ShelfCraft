@@ -7,6 +7,7 @@ mod commands;
 mod dialogs;
 mod docks;
 mod filters;
+mod frames;
 mod fonts;
 mod grid;
 mod icons;

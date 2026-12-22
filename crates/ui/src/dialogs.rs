@@ -30,6 +30,10 @@ pub enum Dialog {
     Sort(std::sync::Arc<shelfcraft_engine::Sim>),
     UndoSort(crate::sort::UndoAsk),
     Operations(crate::sort::Journal),
+    /// Nom d'un préréglage de cadre.
+    FramePreset(crate::frames::Naming),
+    /// Logos et noms des appareils.
+    Logos,
     /// Un agent demande une action qui a besoin d'un accord.
     AgentAsk(Request),
 }
@@ -266,6 +270,49 @@ impl App {
                 Dialog::Operations(j) => {
                     self.journal_body(ui, j);
                     buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
+                }
+                Dialog::AgentAsk(Request::Frames(job)) => {
+                    ui.heading(tr("Un agent IA demande ton accord"));
+                    let n = job.photos.len();
+                    ui.label(tn!(n, "Créer {n} image encadrée avec « {nom} » ?", "Créer {n} images encadrées avec « {nom} » ?", nom = job.frame.name));
+                    faint(ui, &tf!("Dans {dossier}", dossier = job.folder.display()));
+                    faint(ui, tr("Ce sont de nouveaux fichiers. Tes photos ne changent pas."));
+                    // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
+                    let mut done = None;
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, &tn!(n, "Créer {n} image", "Créer {n} images")) {
+                            done = Some(true);
+                        }
+                        if ui.button(tr("Refuser")).clicked() || esc {
+                            done = Some(false);
+                        }
+                    });
+                    if done == Some(true) {
+                        self.launch_frames((**job).clone(), true);
+                    }
+                    if done.is_some() {
+                        self.engine.refuse_frames();
+                        close = true;
+                    }
+                }
+                Dialog::FramePreset(p) => close |= self.preset_body(ui, p, enter),
+                Dialog::Logos => {
+                    self.logos_body(ui);
+                    buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter && !ui.ctx().text_edit_focused());
+                }
+                Dialog::QuitImport if self.engine.framing() => {
+                    ui.heading(tr("Un export de cadres est en cours"));
+                    ui.label(tr("Quitter l'arrête après les images en cours. Celles déjà écrites sont complètes."));
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, tr("Continuer l'export")) || enter {
+                            close = true;
+                        }
+                        if ui.button(tr("Arrêter et quitter")).clicked() {
+                            self.leave = true;
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                            close = true;
+                        }
+                    });
                 }
                 Dialog::QuitImport if self.engine.sorting() => {
                     ui.heading(tr("Un rangement est en cours"));

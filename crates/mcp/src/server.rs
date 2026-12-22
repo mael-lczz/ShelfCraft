@@ -26,6 +26,7 @@ Une photo se désigne par son id, stable. Les mots-clés hiérarchiques s'écriv
 Un disque débranché (online: false) garde ses vignettes et ses métadonnées. \
 Pour organiser : list_collections, edit_collection (album, ensemble ou collection dynamique), fill_collection et stack_photos ; delete_collection attend l'accord de l'utilisateur. \
 Pour ranger les fichiers : simulate_rules (jeux de list_rule_sets et save_rule_set) ou simulate_move (choix photo par photo), read_simulation, puis apply_simulation, que l'utilisateur accepte ou refuse dans l'app ; list_operations donne la réponse, undo_operation propose de tout remettre à sa place. \
+Pour encadrer des photos (marge et réglages de prise de vue) : list_frame_presets, preview_frame pour voir le résultat, puis make_frames, que l'utilisateur accepte ou refuse dans l'app. \
 Pour importer : list_volumes, read_volume, puis import_photos, que l'utilisateur accepte ou refuse dans l'app ; import_status donne la réponse et l'avancement. \
 Ne change que ce que l'utilisateur demande.")
 }

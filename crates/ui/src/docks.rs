@@ -19,12 +19,13 @@ pub enum Pane {
     Rating,
     Keywords,
     Metadata,
+    Frame,
 }
 
 pub type Dock = DockState<Pane>;
 
 impl Pane {
-    pub const PANELS: [Pane; 5] = [Pane::Folders, Pane::Collections, Pane::Rating, Pane::Keywords, Pane::Metadata];
+    pub const PANELS: [Pane; 6] = [Pane::Folders, Pane::Collections, Pane::Rating, Pane::Keywords, Pane::Metadata, Pane::Frame];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -34,6 +35,7 @@ impl Pane {
             Pane::Rating => tr("Notes"),
             Pane::Keywords => tr("Mots-clés"),
             Pane::Metadata => tr("Métadonnées"),
+            Pane::Frame => tr("Cadre"),
         }
     }
     /// Côté habituel : 0 à gauche, 1 à droite.
@@ -99,8 +101,7 @@ pub fn builtin(id: &str, area: Vec2) -> Dock {
     let (left, right, widths): (Vec<(Vec<Pane>, f32)>, Vec<(Vec<Pane>, f32)>, [f32; 2]) = match id {
         "cull" => (vec![], vec![(vec![Rating], 200.0), (vec![Metadata, Keywords], 0.0)], [0.0, 272.0]),
         "organize" => (vec![(vec![Folders], area.y * 0.5), (vec![Collections], 0.0)], vec![(vec![Keywords], area.y * 0.4), (vec![Metadata, Rating], 0.0)], [280.0, 290.0]),
-        // Les cadres arrivent avec la V0.5 ; la place est prête.
-        "frames" => (vec![(vec![Collections, Folders], 0.0)], vec![(vec![Metadata, Rating], 0.0)], [236.0, 300.0]),
+        "frames" => (vec![(vec![Folders, Collections], 0.0)], vec![(vec![Frame, Metadata], 0.0)], [220.0, 330.0]),
         _ => (vec![(vec![Folders], area.y * 0.58), (vec![Collections], 0.0)], vec![(vec![Rating], 200.0), (vec![Keywords], 170.0), (vec![Metadata], 0.0)], [236.0, 272.0]),
     };
     let mut ws = NodeIndex::root();
@@ -314,7 +315,14 @@ impl App {
         l.dock = dock;
         l.full = None;
         l.hidden = [false; 2];
+        let frames = id == "frames";
         l.space = Some(id);
+        // L'espace « Cadres » montre l'aperçu du cadre ; les autres, les photos.
+        if frames {
+            self.mode = Mode::Frames;
+        } else if self.mode == Mode::Frames {
+            self.mode = Mode::Grid;
+        }
         self.reveal = [true; 2];
         self.save_layout();
     }
@@ -560,12 +568,14 @@ impl App {
                 Mode::Loupe => self.loupe(ui),
                 Mode::Compare => self.compare_view(ui),
                 Mode::Survey => self.survey_view(ui),
+                Mode::Frames => self.frames_view(ui),
             },
             Pane::Folders => scroll(ui, "folders", &mut |ui| self.folders_panel(ui)),
             Pane::Collections => scroll(ui, "collections", &mut |ui| self.collections_panel(ui)),
             Pane::Rating => scroll(ui, "rating", &mut |ui| self.rating_panel(ui)),
             Pane::Keywords => scroll(ui, "keywords", &mut |ui| self.keywords_panel(ui)),
             Pane::Metadata => scroll(ui, "metadata", &mut |ui| self.metadata_panel(ui)),
+            Pane::Frame => scroll(ui, "frame", &mut |ui| self.frame_panel(ui)),
         }
     }
 }
@@ -618,6 +628,7 @@ mod tests {
             let json = serde_json::to_string(&clean(&d)).unwrap();
             assert!(valid(&serde_json::from_str(&json).unwrap()), "{id} relu");
         }
+        assert!(sides(&builtin("frames", vec2(1440.0, 740.0)))[1].contains(&Pane::Frame));
         assert_eq!(sides(&builtin("default", vec2(1440.0, 740.0))).map(|s| s.len()), [2, 3]);
         // Sans zone de photos, ou avec un panneau en double : refusée.
         assert!(!valid(&DockState::new(vec![Pane::Folders])));

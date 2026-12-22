@@ -5,6 +5,7 @@ pub mod collection;
 pub mod date;
 pub mod field;
 pub mod filter;
+pub mod frame;
 pub mod i18n;
 pub mod import;
 pub mod keywords;

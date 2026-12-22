@@ -78,6 +78,9 @@ pub struct Settings {
     pub import: ImportPrefs,
     /// Dernier jeu de règles ouvert.
     pub last_rules: String,
+    /// Cadre en cours de réglage, et le préréglage dont il vient.
+    pub frame: crate::frame::Frame,
+    pub frame_preset: String,
 }
 
 impl Default for Settings {
@@ -104,6 +107,8 @@ impl Default for Settings {
             volumes: BTreeMap::new(),
             import: ImportPrefs::default(),
             last_rules: String::new(),
+            frame: crate::frame::Frame::default(),
+            frame_preset: String::new(),
         }
     }
 }

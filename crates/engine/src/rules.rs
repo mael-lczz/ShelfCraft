@@ -2,6 +2,7 @@
 //! toucher.
 
 use crate::import::{MARGIN, bump, stems};
+use crate::shelf::Named;
 use crate::{Engine, Inner, Library, lock};
 use shelfcraft_core::rename::Facts;
 use shelfcraft_core::rules::{Act, Around, Clash, Compiled, Mode, Rule, folders};
@@ -13,47 +14,28 @@ use std::sync::{Arc, Mutex};
 
 // --- Jeux enregistrés -------------------------------------------------------------------------------
 
-/// Un fichier TOML par jeu, dans `regles`.
-#[derive(Default)]
-pub struct Shelf {
-    list: Vec<(PathBuf, RuleSet)>,
-    /// Fichiers illisibles : gardés tels quels, et signalés.
-    broken: Vec<String>,
-    rev: u64,
-}
-
 pub fn parse(toml: &str) -> Result<RuleSet, String> {
-    toml_edit::de::from_str(toml).map_err(|e| e.to_string().trim().to_string())
+    crate::shelf::read(toml)
 }
 
 pub fn write(s: &RuleSet) -> Result<String, String> {
-    toml_edit::ser::to_string_pretty(s).map_err(|e| e.to_string())
+    crate::shelf::write(s)
 }
 
-fn dir() -> PathBuf {
-    settings::data_dir().join("regles")
-}
-
-impl Shelf {
-    pub fn load() -> Shelf {
-        let mut s = Shelf::default();
-        for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
-            let path = e.path();
-            if path.extension().is_none_or(|x| x != "toml") || e.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| parse(&t)) {
-                Ok(set) => s.list.push((path, set)),
-                Err(e) => s.broken.push(format!("{} : {e}", e_name(&path))),
-            }
-        }
-        s.list.sort_by(|a, b| filter::natural(&a.1.name, &b.1.name));
-        s
+impl Named for RuleSet {
+    const DIR: &'static str = "regles";
+    fn name(&self) -> &str {
+        &self.name
     }
-}
-
-fn e_name(p: &Path) -> String {
-    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    fn rename(&mut self, n: String) {
+        self.name = n;
+    }
+    fn nameless() -> String {
+        tr("Donne un nom au jeu de règles.").into()
+    }
+    fn taken(n: &str) -> String {
+        tf!("Un jeu de règles s'appelle déjà « {nom} ».", nom = n)
+    }
 }
 
 impl Engine {
@@ -63,11 +45,10 @@ impl Engine {
         r.compile(&|n| find_collection(&lib, n, false)).err()
     }
     pub fn rule_sets(&self) -> Vec<RuleSet> {
-        lock(&self.inner.rules).list.iter().map(|s| s.1.clone()).collect()
+        lock(&self.inner.rules).all()
     }
     pub fn rule_set(&self, name: &str) -> Option<RuleSet> {
-        let want = keywords::fold(name.trim());
-        lock(&self.inner.rules).list.iter().map(|s| &s.1).find(|s| keywords::fold(&s.name) == want).cloned()
+        lock(&self.inner.rules).get(name)
     }
     /// Change avec les jeux enregistrés.
     pub fn rules_rev(&self) -> u64 {
@@ -77,49 +58,15 @@ impl Engine {
     pub fn broken_rules(&self) -> Vec<String> {
         std::mem::take(&mut lock(&self.inner.rules).broken)
     }
-
     /// Enregistre un jeu ; `old` : son nom précédent, `None` pour un nouveau.
-    pub fn save_rule_set(&self, old: Option<&str>, mut set: RuleSet) -> Result<(), String> {
-        set.name = set.name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if set.name.is_empty() {
-            return Err(tr("Donne un nom au jeu de règles.").into());
-        }
-        let same = |a: &str, b: &str| keywords::fold(a) == keywords::fold(b);
-        let mut s = lock(&self.inner.rules);
-        let at = old.and_then(|o| s.list.iter().position(|x| same(&x.1.name, o)));
-        if s.list.iter().enumerate().any(|(k, x)| Some(k) != at && same(&x.1.name, &set.name)) {
-            return Err(tf!("Un jeu de règles s'appelle déjà « {nom} ».", nom = set.name));
-        }
-        let text = write(&set)?;
-        let stem: String = keywords::fold(&set.name).chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).take(60).collect();
-        let current = at.map(|k| s.list[k].0.clone());
-        // Un fichier illisible ou posé là par l'utilisateur n'est jamais remplacé.
-        let path = (0..).map(|n| dir().join(if n == 0 { format!("{stem}.toml") } else { format!("{stem}-{n}.toml") })).find(|p| Some(p) == current.as_ref() || !p.exists()).unwrap_or_default();
-        settings::write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-        if let Some(c) = current.filter(|c| *c != path) {
-            let _ = std::fs::remove_file(c);
-        }
-        match at {
-            Some(k) => s.list[k] = (path, set),
-            None => s.list.push((path, set)),
-        }
-        s.list.sort_by(|a, b| filter::natural(&a.1.name, &b.1.name));
-        s.rev += 1;
-        drop(s);
+    pub fn save_rule_set(&self, old: Option<&str>, set: RuleSet) -> Result<(), String> {
+        lock(&self.inner.rules).save(old, set)?;
         (self.inner.wake)();
         Ok(())
     }
-
     /// Le fichier va à la Corbeille.
     pub fn delete_rule_set(&self, name: &str) -> Result<(), String> {
-        let mut s = lock(&self.inner.rules);
-        let Some(k) = s.list.iter().position(|x| x.1.name == name) else { return Ok(()) };
-        if s.list[k].0.exists() {
-            self.inner.sys.trash(&s.list[k].0)?;
-        }
-        s.list.remove(k);
-        s.rev += 1;
-        Ok(())
+        lock(&self.inner.rules).delete(name, &*self.inner.sys)
     }
 }
 

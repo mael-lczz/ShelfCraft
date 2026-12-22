@@ -87,7 +87,7 @@ enum Move {
     Drop(usize),
 }
 
-fn label(r: Response, role: egui::Role, name: &str) -> Response {
+pub fn label(r: Response, role: egui::Role, name: &str) -> Response {
     r.widget_info(|| egui::WidgetInfo::labeled(role, true, name));
     r
 }

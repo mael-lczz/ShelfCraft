@@ -59,6 +59,7 @@ impl App {
                 self.cmd_button(ui, "sh-loupe", 16.0, self.mode == Mode::Loupe, Cmd::Loupe);
                 self.cmd_button(ui, "sh-compare", 16.0, self.mode == Mode::Compare, Cmd::Compare);
                 self.cmd_button(ui, "sh-survey", 16.0, self.mode == Mode::Survey, Cmd::Survey);
+                self.cmd_button(ui, "sh-frame", 16.0, self.mode == Mode::Frames, Cmd::Frames);
                 self.cmd_button(ui, "maximize-2", 14.0, false, Cmd::FullScreen);
                 ui.add_space(6.0);
                 self.cmd_button(ui, "undo-2", 14.0, false, Cmd::Undo);
@@ -186,6 +187,14 @@ impl App {
             }
             crate::import::progress_bar(ui, s.done as f32 / s.total.max(1) as f32, tr("Rangement"));
             faint(ui, &if s.undo { tf!("Annulation : {n} sur {total}", n = s.done, total = s.total) } else { tf!("Rangement : {n} sur {total}", n = s.done, total = s.total) });
+            return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(s) = self.engine.frame_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {
+            if self.icon_button(ui, "x", 11.0, false, tr("Arrêter l'export")).clicked() {
+                self.engine.cancel_frames();
+            }
+            crate::import::progress_bar(ui, s.done as f32 / s.total.max(1) as f32, tr("Cadres"));
+            faint(ui, &tf!("Cadres : {n} sur {total}", n = s.done, total = s.total));
             return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(s) = self.engine.import_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {

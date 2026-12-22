@@ -163,6 +163,20 @@ fn png(r: &dyn ReadAt, p: &mut Probe) -> Option<()> {
     (p.shot.width > 0).then_some(())
 }
 
+/// Bloc EXIF d'un PNG.
+pub fn png_exif(r: &dyn ReadAt) -> Option<Vec<u8>> {
+    let mut at = 8;
+    for _ in 0..1000 {
+        let h = r.bytes(at, 8).ok()?;
+        let len = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
+        if &h[4..8] == b"eXIf" && len < 1 << 20 {
+            return r.bytes(at + 8, len).ok();
+        }
+        at += 12 + len as u64;
+    }
+    None
+}
+
 /// Empreinte rapide : la taille, les 64 premiers Ko et les 64 derniers. Elle suit un fichier déplacé.
 pub fn fingerprint(path: &Path) -> std::io::Result<u64> {
     const N: u64 = 64 << 10;

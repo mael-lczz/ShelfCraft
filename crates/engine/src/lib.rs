@@ -4,6 +4,7 @@
 
 mod browse;
 mod cache;
+mod frames;
 mod history;
 mod import;
 mod library;
@@ -11,6 +12,7 @@ mod marks;
 mod organize;
 mod rules;
 mod scan;
+mod shelf;
 mod sidecar;
 mod sort;
 mod watch;
@@ -18,6 +20,7 @@ mod work;
 
 pub use browse::{Browse, Item, Mounted, Shelf};
 pub use cache::THUMB;
+pub use frames::{FrameAsk, FrameJob, FrameLater, FrameState, FrameView, LogoFile, parse as parse_frame, write as write_frame};
 pub use history::{Action, Step};
 pub use import::{Ask, Group, ImportState, Phase, Plan, Preview};
 pub use library::Library;
@@ -109,7 +112,8 @@ pub(crate) struct Inner {
     pub sorts: Mutex<sort::Sorts>,
     pub sort_stop: AtomicBool,
     /// Jeux de règles, relus au démarrage.
-    pub rules: Mutex<rules::Shelf>,
+    pub rules: Mutex<shelf::Shelf<RuleSet>>,
+    pub frames: frames::Studio,
     /// Essais : le rangement s'arrête net après ce nombre d'étapes, comme une panne.
     pub fuse: std::sync::atomic::AtomicI64,
     /// Une interface peut demander l'accord de l'utilisateur.
@@ -266,7 +270,8 @@ impl Engine {
             confirm: AtomicBool::new(false),
             sorts: Mutex::default(),
             sort_stop: AtomicBool::new(false),
-            rules: Mutex::new(rules::Shelf::load()),
+            rules: Mutex::new(shelf::Shelf::load()),
+            frames: frames::Studio::load(),
             fuse: std::sync::atomic::AtomicI64::new(i64::MAX),
         });
         inner.plug(&mounted, true);
@@ -525,6 +530,11 @@ impl Drop for Engine {
         // La copie en cours est nettoyée ; ce qui est copié reste.
         self.cancel_import();
         self.cancel_sort();
+        self.cancel_frames();
+        let frames = lock(&self.inner.frames.run).thread.take();
+        if let Some(t) = frames {
+            let _ = t.join();
+        }
         let sort = lock(&self.inner.sorts).thread.take();
         if let Some(t) = sort {
             let _ = t.join();

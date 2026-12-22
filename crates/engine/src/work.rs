@@ -233,7 +233,7 @@ impl Inner {
         }
     }
 
-    fn source(&self, id: PhotoId) -> Result<(Photo, std::path::PathBuf), String> {
+    pub fn source(&self, id: PhotoId) -> Result<(Photo, std::path::PathBuf), String> {
         let lib = self.read();
         let p = lib.get(id).ok_or(tr("Photo inconnue."))?;
         let path = lib.path(p).ok_or(tr("Disque débranché."))?;
@@ -241,7 +241,7 @@ impl Inner {
     }
 
     /// Vignette du cache, refaite depuis la photo si le système l'a effacée.
-    fn thumb(&self, id: PhotoId) -> Result<Pixels, String> {
+    pub fn thumb(&self, id: PhotoId) -> Result<Pixels, String> {
         let print = self.read().get(id).map_or(0, |p| p.print);
         if let Some(j) = self.cache.read(print)
             // `false` : déjà dans l'espace de l'écran.
@@ -335,24 +335,6 @@ impl Engine {
     pub fn picture(&self, id: PhotoId, side: u32) -> Result<Vec<u8>, String> {
         let o = self.inner.read().get(id).ok_or(tr("Photo inconnue."))?.orientation();
         let x = if side <= THUMB { self.inner.thumb(id)? } else { self.inner.decode(id, side).or_else(|_| self.inner.thumb(id))? };
-        shelfcraft_media::encode_thumb(&upright(shelfcraft_media::shrink(x, side), o), 80)
+        shelfcraft_media::encode_thumb(&shelfcraft_media::upright(shelfcraft_media::shrink(x, side), o), 80)
     }
-}
-
-/// Applique l'orientation aux pixels.
-fn upright(p: Pixels, o: Orientation) -> Pixels {
-    if o == Orientation::default() || p.w == 0 || p.h == 0 {
-        return p;
-    }
-    let (w, h) = if o.swaps() { (p.h, p.w) } else { (p.w, p.h) };
-    let mut rgba = Vec::with_capacity(p.rgba.len());
-    for y in 0..h {
-        for x in 0..w {
-            let (u, v) = o.source((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-            let (sx, sy) = ((u * p.w as f32) as u32, (v * p.h as f32) as u32);
-            let k = (sy.min(p.h - 1) * p.w + sx.min(p.w - 1)) as usize * 4;
-            rgba.extend_from_slice(&p.rgba[k..k + 4]);
-        }
-    }
-    Pixels { w, h, rgba }
 }

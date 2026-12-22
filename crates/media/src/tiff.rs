@@ -8,7 +8,7 @@ const MAX_VALUE: u64 = 32 << 20;
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub tag: u16,
-    kind: u16,
+    pub kind: u16,
     pub count: u32,
     /// Les quatre octets de l'entrée : la valeur, ou sa position.
     raw: [u8; 4],
@@ -16,7 +16,7 @@ pub struct Entry {
 
 pub struct Tiff<'a> {
     r: &'a dyn ReadAt,
-    le: bool,
+    pub le: bool,
     pub first: u64,
 }
 
@@ -72,7 +72,7 @@ impl<'a> Tiff<'a> {
         Some(Ifd { entries, next })
     }
 
-    fn unit(kind: u16) -> u64 {
+    pub fn unit(kind: u16) -> u64 {
         match kind {
             1 | 2 | 6 | 7 => 1,
             3 | 8 => 2,

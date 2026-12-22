@@ -25,6 +25,8 @@ pub enum Mode {
     Loupe,
     Compare,
     Survey,
+    /// Aperçu du cadre.
+    Frames,
 }
 
 /// Tab masque les panneaux, comme dans Lightroom, au lieu de promener le focus.
@@ -148,6 +150,7 @@ pub struct App {
     /// Fenêtre de rangement, à la place de la bibliothèque elle aussi.
     pub sort: Option<crate::sort::SortView>,
     pub sort_phase: Option<shelfcraft_engine::Phase>,
+    pub frames: crate::frames::Desk,
     /// Règles à simuler quand l'import en cours sera fini.
     pub after_import: Option<String>,
     /// Montrer les photos de l'import dès la première.
@@ -261,6 +264,7 @@ impl App {
             import_phase: None,
             sort: None,
             sort_phase: None,
+            frames: Default::default(),
             after_import: None,
             follow_import: false,
             banner: None,
@@ -472,6 +476,14 @@ impl App {
             Cmd::MoveTo => {
                 self.set_full(ctx, false);
                 self.move_to(None);
+            }
+            Cmd::Frames => {
+                self.set_full(ctx, false);
+                self.open_frames();
+            }
+            Cmd::ExportFrames => {
+                self.set_full(ctx, false);
+                self.export_frames();
             }
             Cmd::Operations => self.dialogs.push(Dialog::Operations(Default::default())),
             Cmd::Rescan => {
@@ -833,7 +845,7 @@ impl App {
     /// Des images demandées ne sont pas encore là.
     #[cfg(test)]
     pub fn pending(&self) -> bool {
-        self.stale || !self.counting.is_empty() || !self.asked.0.is_empty() || !self.asked.1.is_empty() || self.textures.busy()
+        self.stale || !self.counting.is_empty() || !self.asked.0.is_empty() || !self.asked.1.is_empty() || self.textures.busy() || self.frames.busy()
     }
 
     /// Envoie au moteur ce que l'écran vient de demander.
@@ -936,7 +948,7 @@ impl eframe::App for App {
             self.native = Some(n);
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            if (self.engine.importing() || self.engine.sorting()) && !self.leave {
+            if (self.engine.importing() || self.engine.sorting() || self.engine.framing()) && !self.leave {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 if !self.dialogs.iter().any(|d| matches!(d, Dialog::QuitImport)) {
                     self.dialogs.push(Dialog::QuitImport);
@@ -944,12 +956,14 @@ impl eframe::App for App {
             } else {
                 self.quitting = true;
                 self.close_sort();
+                self.keep_frame();
                 let _ = self.settings.save();
                 self.save_layout();
             }
         }
         self.watch_imports(&ctx);
         self.watch_sorts();
+        self.watch_frames();
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
         if self.tab.pressed.swap(false, Relaxed) && !self.full {
