@@ -90,6 +90,7 @@ impl Inner {
         self.scans.fetch_add(1, Ordering::Relaxed);
         self.scan_now(volume, root, deep);
         self.scans.fetch_sub(1, Ordering::Relaxed);
+        self.count_done(&lock(&self.queue));
         self.bell.notify_all();
         (self.wake)();
     }

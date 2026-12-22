@@ -81,11 +81,7 @@ pub fn run(i: &Inner) {
         q.busy.remove(&job);
         if matches!(job, Job::Index(_)) {
             i.done.fetch_add(1, Ordering::Relaxed);
-            let left = q.pending.len() + q.busy.iter().filter(|j| matches!(j, Job::Index(_))).count();
-            if left == 0 && i.scans.load(Ordering::Relaxed) == 0 {
-                i.total.store(0, Ordering::Relaxed);
-                i.done.store(0, Ordering::Relaxed);
-            }
+            i.count_done(&q);
         }
     }
 }
@@ -107,6 +103,16 @@ pub fn cache_loop(i: &Inner) {
 }
 
 impl Inner {
+    /// Plus rien à indexer et plus de parcours : le compteur repart de zéro. À appeler quand l'un des
+    /// deux finit, car rien ne dit lequel sera le dernier.
+    pub fn count_done(&self, q: &Queue) {
+        let left = q.pending.len() + q.busy.iter().filter(|j| matches!(j, Job::Index(_))).count();
+        if left == 0 && self.scans.load(Ordering::Relaxed) == 0 {
+            self.total.store(0, Ordering::Relaxed);
+            self.done.store(0, Ordering::Relaxed);
+        }
+    }
+
     pub fn enqueue(&self, index: Vec<PhotoId>, reread: Vec<PhotoId>) {
         if index.is_empty() && reread.is_empty() {
             return;
