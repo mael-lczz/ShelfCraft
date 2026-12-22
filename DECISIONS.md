@@ -27,19 +27,26 @@ Les choix techniques de ShelfCraft et leur raison. Modèle suivi : StoryCraft (s
 | Réduction d'image | `fast_image_resize` | |
 | Texte des cadres | `harfrust` et `skrifa`, tracé par `tiny-skia` | Le texte SVG de `resvg` : ni chiffres tabulaires, ni mesure simple d'une ligne |
 | Logos SVG | `resvg` | |
-| WebP | `webp`, donc libwebp, en C | L'encodeur Rust de `image` : sans perte seulement, des fichiers trois à dix fois plus lourds |
+| WebP | `webp`, donc libwebp, en C | L'encodeur Rust de `image` : sans perte seulement, donc des fichiers bien plus lourds |
 | AVIF | `ravif`, en Rust | |
 | Base | `rusqlite`, SQLite compilé avec l'app | Aucune base Rust n'a la même maturité |
 | Surveillance des dossiers | `notify` (FSEvents) | |
-| Empreintes | `xxhash-rust` (xxh3), `blake3` dans les tests | |
+| Empreintes | `xxhash-rust` (xxh3) pour reconnaître une photo, `blake3` pour comparer des fichiers entiers | |
 
-**Dépendance C** : SQLite est la seule choisie volontairement. Les API d'Apple sont appelées par `objc2`.
+**Dépendances C** : SQLite et libwebp, choisies volontairement. Les API d'Apple sont appelées par `objc2`.
 
-## Photos jamais modifiées
+## Écrire dans les photos
 
-- Les photos ne sont ouvertes qu'en lecture. Aucune fonction de l'app ne supprime, ne renomme ni ne déplace une photo.
-- Les tests comparent le contenu (blake3) et la date des photos avant et après l'indexation, les notes, la rotation, les mots-clés et l'annulation.
-- La rotation ne change que `tiff:Orientation` dans le XMP.
+- **Tri et notes** : les photos ne sont ouvertes qu'en lecture. `⌘[` et `⌘]` ne changent que `tiff:Orientation` dans le XMP.
+- **Au plus juste** : on ne réécrit pas un fichier, on remplace quelques octets ou on ajoute à la fin (`media/src/patch.rs`). Une forme inattendue est refusée.
+- **Dans l'ordre** : nouvelle version à côté, relue sur le disque sans passer par la mémoire, image décodée comparée à l'originale, journal écrit, puis remplacement d'un seul coup. Dates, droits et étiquettes du Finder sont recopiés avant.
+- **Annuler à l'octet près** : le journal (migration 5) garde les octets d'avant et les deux empreintes BLAKE3. Si une autre app a modifié le fichier depuis, seule l'orientation est remise ; le reste n'est pas touché.
+- **Après une coupure** : l'empreinte dit si le fichier est l'ancien ou le nouveau. Il est toujours entier.
+- **RAW** : jamais modifiés, sauf le DNG, qui est un TIFF documenté. **HEIC** : la rotation va dans le XMP, car il range aussi l'orientation de l'image ailleurs que dans l'EXIF.
+- **HEIC d'iPhone** : ils contiennent plusieurs XMP. On lit et on écrit celui de l'image principale ; ceux de la carte HDR et de la profondeur ne changent pas.
+- **JPEG d'iPhone** : les images rangées après la première (HDR) sont désignées par leur distance, corrigée quand le fichier grandit.
+- **Désactivé au départ, et jamais automatique** : écrire dans la photo à chaque étoile donnée ne permettrait ni confirmation, ni compte. C'est une commande à part.
+- **Vérifié** sur 21 vraies photos (JPEG, HEIC, DNG) : macOS y lit la même image, les notes et les mots-clés écrits.
 
 ## XMP
 
@@ -106,6 +113,18 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Après un import** : la simulation s'ouvre, rien n'est appliqué d'office.
 - **Agents IA** : ils simulent librement ; appliquer et annuler demandent un clic. Une simulation remplacée ne peut plus être appliquée.
 
+- **Renommage** : une simulation comme une autre, dans le même dossier. Une photo peut prendre le nom qu'une autre quitte ; un échange passe par un nom provisoire. Après une coupure, la réparation va de la dernière photo à la première.
+
+## Doublons
+
+- **Identiques** : même taille, puis même BLAKE3. Relu juste avant de jeter.
+- **Ressemblants** : 256 fréquences basses de la vignette (transformée en cosinus), dont on ne compare que le signe, et 64 couleurs moyennes. Les fréquences presque nulles sont ignorées, et une image unie ne ressemble à rien.
+- **Rafales** : deux heures de prise de vue différentes ne sont jamais réunies, même par un export sans date qui ressemble aux deux.
+- **Calibrage** : 20 exports réduits et recompressés par macOS, au milieu de 33 photos dont des rafales. Réglage par défaut : 17 retrouvés, aucun faux groupe. Les trois manqués sont des DNG, que macOS développe avec d'autres couleurs que leur aperçu.
+- **Pas cochés d'office** : un groupe ressemblant est une supposition.
+- **Corbeille** : les photos jetées restent dans le catalogue, hors de vue, pour retrouver notes et collections si on annule.
+- **Reprise** : ce que l'analyse apprend de chaque photo est gardé dans le catalogue.
+
 ## Cadres
 
 - **Un seul rendu** : l'aperçu et le fichier sortent de la même fonction, à deux tailles. Toutes les mesures sont relatives au petit côté de la photo ; le texte est un tracé, sans ajustement aux pixels. Un test compare les deux.
@@ -146,6 +165,8 @@ V0.4, 22 décembre 2026, face à la V0.3 dans les mêmes conditions : aucun éca
 
 V0.5, 22 décembre 2026, face à la V0.4 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 0,97 à 1,04 s puis 0,97 s ; mémoire : 206 à 211 Mo puis 211 à 212 Mo ; défilement de 100 000 photos : 1,2 ms en médiane, 3,5 ms au pire). Cadres, sur des RW2 de 24 Mpx : aperçu en 167 ms, puis 17 ms à chaque réglage ; export en 2 048 px à 51 ms par photo.
 
+V0.6, 22 décembre 2026, face à la V0.5 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,08 à 1,10 s puis 1,01 à 1,04 s ; mémoire : 216 à 220 Mo puis 209 à 211 Mo). Doublons : 1 000 RW2 analysés en 4,1 s, puis 0,01 s les fois suivantes ; comparer 100 000 photos entre elles prend environ 4 s, d'après une mesure sur 2 000. Noter puis tourner 33 photos dans leurs fichiers, vérifications comprises : 1,8 s.
+
 ## Limites connues
 
 - Les RAW s'affichent avec leur aperçu intégré. Certains sont petits : 960 × 720 sur des DNG de drone DJI.
@@ -156,6 +177,8 @@ V0.5, 22 décembre 2026, face à la V0.4 dans les mêmes conditions : aucun éca
 - L'app n'est pas notariée par Apple.
 - Deux cartes formatées à la même seconde en exFAT ont le même UUID : ShelfCraft les confond.
 - Les vidéos ne sont pas importées.
-- Lightroom ne suit pas les photos déplacées par ShelfCraft.
+- Lightroom ne suit pas les photos déplacées ou renommées par ShelfCraft. Les notes écrites dans les photos ont été relues par macOS, pas par Lightroom.
+- Un export recadré, tourné ou très retouché n'est pas reconnu comme un doublon.
+- Reprendre une photo dans la Corbeille peut être refusé par macOS si l'app n'a pas l'accès complet au disque ; l'app dit alors comment faire depuis le Finder.
 - Cadres : pas de réglage de l'espacement des lettres, ni d'emojis en couleur.
 - Un rangement ne supprime pas les dossiers vides qu'il laisse derrière lui.

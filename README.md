@@ -6,13 +6,20 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.5.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.6.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
-## Your photos are never modified
+## Nothing changes without your approval
 
-ShelfCraft never changes the contents or date of a photo. It only moves one when you ask, with “Sort” (see below): a confirmation tells you how many files are involved, and everything can be undone. No file is replaced or erased: whatever has to go is moved to the Trash. For your photos, the app writes to six places only:
+Culling, rating, searching and comparing never modify a photo. Four actions touch your files, only when you ask: sorting, renaming, writing into photos (rotation or ratings) and moving duplicates to the Trash. Each one:
+
+- shows what it will do and waits for a confirmation, which tells you how many files are involved;
+- is noted in a log and can be undone as a whole, even after a restart;
+- replaces and erases no file: whatever has to go is moved to the Trash;
+- never recompresses an image.
+
+For your photos, the app only writes here:
 
 | What | Where |
 |---|---|
@@ -21,9 +28,10 @@ ShelfCraft never changes the contents or date of a photo. It only moves one when
 | `.xmp` files | next to rated photos |
 | Copies made by an import | in the folder you choose, never replacing a file |
 | Sorted photos | in the folders given by your rules, or chosen by hand |
+| Orientation and ratings, if you ask | inside the photos themselves (JPEG, TIFF, DNG, HEIC) |
 | Framed images | in the folder you choose on export, under a free name |
 
-Automated tests compare the hash of the photos before and after operations.
+Automated tests compare the hash of the photos before and after, and kill the app at every step of every operation.
 
 ## What the app does
 
@@ -32,6 +40,7 @@ Automated tests compare the hash of the photos before and after operations.
 - **External disks**: recognized by their identifier, not their name. An unplugged disk keeps its photos, thumbnails and ratings on screen; pending XMP files are written when it comes back.
 - **Import**: cards and disks you plug in, with verified copies, optional subfolders and renaming (see below).
 - **Sorting by rules**: “if… then…”, with a simulation, a log and undo (see below).
+- **Batch work**: renaming, rotation and ratings inside files, duplicate search (see below).
 - **Frames**: a border and the shooting settings around the photo, for social media or a website (see below).
 - **Views**: grid, loupe with zoom, side-by-side comparison with linked zoom, survey of several photos, full screen, filmstrip.
 - **Collections**: albums, sets, smart collections that fill themselves, quick collection (see below).
@@ -64,6 +73,8 @@ The app starts in French. To switch: « Préférences… » (`⌘,`) › « Gén
 | `⇧⌘I` | import photos |
 | `⇧⌘R` | sort by rules |
 | `⇧⌘M` | move to a folder |
+| `F2` | rename files |
+| `⇧⌘D` | find duplicates |
 | `⇧⌘F` `⇧⌘E` | frames, export frames |
 | `⌘Z` `⇧⌘Z` | undo, redo |
 
@@ -117,10 +128,40 @@ Good to know:
 - If a name is taken, a number is added or the photo stays where it is: your choice.
 - To another disk, each copy is read back and compared, then the original goes to the Trash. An unplugged disk puts the rule on hold.
 - A photo without a capture date uses the file date; the table says so.
-- `⌘Z` undoes the last sort. “File › Sorting log…” also undoes older ones, even after quitting the app or a crash.
+- `⌘Z` undoes the last sort. “File › Operations log…” also undoes older ones, even after quitting the app or a crash.
 - To sort after each import: “After the import”, in the import window. The simulation opens at the end and waits for your approval.
 - To move photos without a rule: `⇧⌘M`.
 - Rules are readable TOML files, in `~/Library/Application Support/ShelfCraft/regles`. The `…` menu imports and exports them.
+
+## Renaming, rotating and annotating in batches
+
+Select photos, then:
+
+- **Rename** (`F2`): a template such as `{date}_{project}_{counter}`, the same as for imports. The table shows every new name. A RAW, its JPEG and their XMP take the same name.
+- **Rotate in files** (“Photo › Rotate in files…”): fixes the orientation of a whole series, for every app. Only the orientation tag of JPEG, TIFF and DNG files changes. A RAW is never modified: its rotation goes to its `.xmp`, as for a HEIC or a PNG.
+- **Write ratings into photos** (“Photo › Write ratings into photos…”): stars, colors and keywords inside JPEG, HEIC and DNG files. No type is ticked at first.
+
+For each modified file, the new version is written next to it, read back, and its image compared with the original; only then does it take its place. Dates and Finder tags are kept. Undoing gives back the previous file, byte for byte.
+
+`⌘[` and `⌘]` still only write to the `.xmp`. “Write the current rotation” carries it into the files.
+
+## Removing duplicates
+
+“File › Find duplicates…” (`⇧⌘D`) gathers photos into groups:
+
+- **Identical**: same content, whatever the name and folder.
+- **Similar**: the same photo, resized or recompressed. A slider sets the similarity. These groups are not ticked by default: check them.
+
+The outlined photo is the one the app suggests keeping: the RAW, the largest, the one with ratings. Click another to keep it as well. Move the others to the Trash, or only mark them as rejected.
+
+Good to know:
+
+- The photo kept is read again just before. If it is missing, or if two copies are no longer identical, nothing is trashed.
+- A RAW and its JPEG of the same name are not duplicates. Neither is a burst: the capture times differ.
+- Copies on an unplugged disk are shown but cannot be removed.
+- The search runs in the background and resumes if you quit the app.
+- A cropped, rotated or heavily edited export is not recognized.
+- `⌘Z` takes photos out of the Trash, as long as it has not been emptied. If macOS refuses, the app tells you how to put them back from the Finder.
 
 ## Framing photos
 
@@ -149,12 +190,12 @@ Ratings go to an `.xmp` file with the same name as the photo, using Lightroom Cl
 
 Good to know:
 
-- **Lightroom Classic only reads `.xmp` files for RAW photos** (RW2, CR2, CR3). For a JPEG, HEIC or DNG it only reads the metadata stored *inside* the file, which ShelfCraft does not touch. Ratings of those photos therefore stay invisible in Lightroom Classic until V0.6.
+- **Lightroom Classic only reads `.xmp` files for RAW photos** (RW2, CR2, CR3). For a JPEG, HEIC or DNG it only reads the metadata stored *inside* the file. To let it see your ratings, use “Photo › Write ratings into photos…”.
 - If Lightroom already knows the photo, ask it to read the XMP again: “Metadata › Read Metadata from File”.
 - A rejected photo is rated `-1`, as Lightroom does. “Picked” has no common field: LightCraft reads it, Lightroom does not.
-- LightCraft ignores the rotation written in an XMP.
+- LightCraft ignores the rotation written in an XMP. “Rotate in files…” shows it the rotation for JPEG, TIFF and DNG files.
 - French Lightroom expects “Rouge”, “Jaune”…: choose this in “Preferences › Metadata (XMP)”.
-- Lightroom does not follow a photo moved by another app: it reports it missing, and you have to show it the new folder.
+- Lightroom does not follow a photo moved or renamed by another app: it reports it missing, and you have to show it the new folder.
 - When a RAW and a JPEG share a name, `IMG_1.xmp` belongs to the RAW and `IMG_1.JPG.xmp` to the JPEG.
 
 ## Install
@@ -263,8 +304,12 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 | `simulate_move` | simulate a sort chosen photo by photo |
 | `read_simulation` | read a simulation, page by page |
 | `apply_simulation` | suggest applying it, which you accept or decline in the app |
-| `list_operations` | answer, progress and sorting log |
-| `undo_operation` | suggest undoing a sort |
+| `list_operations` | answer, progress and operations log |
+| `simulate_rename` | simulate a batch renaming |
+| `rotate_files` | suggest fixing the orientation of photos |
+| `find_duplicates` | search for duplicates and read the groups |
+| `resolve_duplicates` | suggest the Trash, or mark as rejected |
+| `undo_operation` | suggest undoing an operation |
 | `list_frame_presets` | frame templates and presets |
 | `preview_frame` | see a framed photo, without writing anything |
 | `save_frame_preset` | create or replace a frame preset |
@@ -272,7 +317,7 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 | `frames_status` | answer, progress and files created |
 | `undo` | undo the last change, if an agent made it |
 
-No tool deletes or modifies a photo. No import, no move and no frame export starts without your approval in the app. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except importing, sorting and exporting frames.
+An agent cannot move, rename, modify or trash a photo without your approval in the app; imports and frames ask for it too. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except those that need your approval.
 
 ## Privacy
 

@@ -6,13 +6,20 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.5.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.6.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
-## Vos photos ne sont jamais modifiées
+## Rien ne change sans votre accord
 
-ShelfCraft ne change jamais le contenu ni la date d'une photo. Elle n'en déplace que si vous le demandez, avec « Ranger » (voir plus bas) : une confirmation dit combien de fichiers sont concernés, et tout s'annule. Aucun fichier n'est remplacé ni effacé : ce qui doit partir va à la Corbeille. Pour vos photos, l'app n'écrit qu'à six endroits :
+Trier, noter, chercher et comparer ne modifient jamais une photo. Quatre actions touchent à vos fichiers, seulement si vous les demandez : ranger, renommer, écrire dans les photos (rotation ou notes) et mettre des doublons à la Corbeille. Chacune :
+
+- montre ce qu'elle va faire et attend une confirmation, qui dit combien de fichiers sont concernés ;
+- est notée dans un journal, et s'annule en entier, même après un redémarrage ;
+- ne remplace et n'efface aucun fichier : ce qui doit partir va à la Corbeille ;
+- ne recompresse jamais une image.
+
+Pour vos photos, l'app n'écrit qu'ici :
 
 | Quoi | Où |
 |---|---|
@@ -21,9 +28,10 @@ ShelfCraft ne change jamais le contenu ni la date d'une photo. Elle n'en déplac
 | Fichiers `.xmp` | à côté des photos notées |
 | Copies faites par un import | dans le dossier choisi, sans jamais remplacer un fichier |
 | Photos rangées | dans les dossiers donnés par vos règles, ou choisis à la main |
+| Orientation et notes, si vous le demandez | dans les photos elles-mêmes (JPEG, TIFF, DNG, HEIC) |
 | Images encadrées | dans le dossier choisi à l'export, sous un nom libre |
 
-Les tests automatiques comparent l'empreinte des photos avant et après les opérations.
+Les tests automatiques comparent l'empreinte des photos avant et après, et coupent l'app net à chaque étape de chaque opération.
 
 ## Ce que fait l'app
 
@@ -32,6 +40,7 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 - **Disques externes** : reconnus par leur identifiant, pas par leur nom. Débranché, un disque garde ses photos, ses vignettes et ses notes à l'écran ; les XMP en attente sont écrits quand il revient.
 - **Import** : cartes et disques branchés, avec copie vérifiée, sous-dossiers et renommage facultatifs (voir plus bas).
 - **Rangement par règles** : « si… alors… », avec simulation, journal et annulation (voir plus bas).
+- **Travail de masse** : renommage, rotation et notes dans les fichiers, recherche de doublons (voir plus bas).
 - **Cadres** : marge et réglages de prise de vue autour de la photo, pour les réseaux ou un site (voir plus bas).
 - **Vues** : grille, loupe avec zoom, comparaison de deux photos au zoom lié, ensemble de plusieurs photos, plein écran, pellicule.
 - **Collections** : albums, ensembles, collections dynamiques qui se remplissent seules, collection rapide (voir plus bas).
@@ -62,6 +71,8 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 | `⇧⌘I` | importer des photos |
 | `⇧⌘R` | ranger par règles |
 | `⇧⌘M` | déplacer vers un dossier |
+| `F2` | renommer les fichiers |
+| `⇧⌘D` | chercher les doublons |
 | `⇧⌘F` `⇧⌘E` | cadres, exporter les cadres |
 | `⌘Z` `⇧⌘Z` | annuler, rétablir |
 
@@ -115,10 +126,40 @@ Branchez une carte ou un disque : ShelfCraft propose l'import. La fenêtre s'ouv
 - Si un nom est déjà pris, un numéro est ajouté, ou la photo reste où elle est : à vous de choisir.
 - Vers un autre disque, chaque copie est relue et comparée, puis l'original va à la Corbeille. Un disque débranché met la règle en attente.
 - Une photo sans date de prise de vue utilise celle du fichier ; le tableau le signale.
-- `⌘Z` annule le dernier rangement. « Fichier › Journal des rangements… » annule aussi les anciens, même après avoir quitté l'app ou après un arrêt brutal.
+- `⌘Z` annule le dernier rangement. « Fichier › Journal des opérations… » annule aussi les anciens, même après avoir quitté l'app ou après un arrêt brutal.
 - Pour ranger après chaque import : « Après l'import », dans la fenêtre d'import. La simulation s'ouvre à la fin, et attend votre accord.
 - Pour déplacer des photos sans règle : `⇧⌘M`.
 - Les règles sont des fichiers TOML lisibles, dans `~/Library/Application Support/ShelfCraft/regles`. Le menu `…` les importe et les exporte.
+
+## Renommer, pivoter, annoter en masse
+
+Choisissez des photos, puis :
+
+- **Renommer** (`F2`) : un modèle comme `{date}_{projet}_{compteur}`, le même qu'à l'import. Le tableau montre chaque nouveau nom. Un RAW, son JPEG et leurs XMP prennent le même nom.
+- **Pivoter dans les fichiers** (« Photo › Pivoter dans les fichiers… ») : corrige l'orientation de toute une série, pour toutes les apps. Seule la balise d'orientation des JPEG, TIFF et DNG change. Un RAW n'est jamais modifié : sa rotation va dans son `.xmp`, comme pour un HEIC ou un PNG.
+- **Écrire les notes dans les photos** (« Photo › Écrire les notes dans les photos… ») : étoiles, couleurs et mots-clés dans les JPEG, HEIC et DNG. Aucun type n'est coché au départ.
+
+Pour chaque fichier modifié, la nouvelle version est écrite à côté, relue, et son image comparée à l'originale ; elle ne prend sa place qu'ensuite. Les dates et les étiquettes du Finder sont gardées. Annuler rend le fichier d'avant, à l'octet près.
+
+`⌘[` et `⌘]` continuent de n'écrire que dans le `.xmp`. « Inscrire la rotation actuelle » la reporte dans les fichiers.
+
+## Retirer les doublons
+
+« Fichier › Chercher les doublons… » (`⇧⌘D`) réunit les photos en groupes :
+
+- **Identiques** : même contenu, quels que soient le nom et le dossier.
+- **Ressemblantes** : la même photo réduite ou recompressée. Un curseur règle la ressemblance. Ces groupes ne sont pas cochés d'office : vérifiez-les.
+
+La photo entourée est celle que l'app propose de garder : le RAW, la plus grande, celle qui a des notes. Cliquez sur une autre pour la garder aussi. Mettez les autres à la Corbeille, ou marquez-les seulement « rejetées ».
+
+À savoir :
+
+- La photo gardée est relue juste avant. Si elle manque, ou si deux copies ne sont plus identiques, rien n'est jeté.
+- Un RAW et son JPEG de même nom ne sont pas des doublons. Une rafale non plus : les heures de prise de vue diffèrent.
+- Les copies d'un disque débranché sont montrées, mais ne peuvent pas être retirées.
+- La recherche tourne en arrière-plan et reprend si vous fermez l'app.
+- Un export recadré, tourné ou très retouché n'est pas reconnu.
+- `⌘Z` ressort les photos de la Corbeille, tant qu'elle n'est pas vidée. Si macOS refuse, l'app vous dit comment les remettre depuis le Finder.
 
 ## Encadrer des photos
 
@@ -147,12 +188,12 @@ Les notes vont dans un fichier `.xmp` du même nom que la photo, avec les champs
 
 À savoir :
 
-- **Lightroom Classic ne lit les fichiers `.xmp` que pour les RAW** (RW2, CR2, CR3). Pour un JPEG, un HEIC ou un DNG, il lit seulement les métadonnées rangées *dans* le fichier, que ShelfCraft ne touche pas. Les notes de ces photos restent donc invisibles dans Lightroom Classic jusqu'à la V0.6.
+- **Lightroom Classic ne lit les fichiers `.xmp` que pour les RAW** (RW2, CR2, CR3). Pour un JPEG, un HEIC ou un DNG, il lit seulement les métadonnées rangées *dans* le fichier. Pour qu'il voie vos notes, utilisez « Photo › Écrire les notes dans les photos… ».
 - Si Lightroom connaît déjà la photo, demandez-lui de relire le XMP : « Métadonnées › Lire les métadonnées à partir du fichier ».
 - Une photo rejetée a la note `-1`, convention de Lightroom. « Retenue » n'a pas de champ commun : LightCraft la relit, Lightroom non.
-- LightCraft ignore la rotation écrite dans un XMP.
+- LightCraft ignore la rotation écrite dans un XMP. « Pivoter dans les fichiers… » la lui montre pour les JPEG, TIFF et DNG.
 - Lightroom en français attend « Rouge », « Jaune »… : le choix est dans « Préférences › Métadonnées (XMP) ».
-- Lightroom ne suit pas une photo déplacée par une autre app : il la dit manquante, et il faut lui montrer son nouveau dossier.
+- Lightroom ne suit pas une photo déplacée ou renommée par une autre app : il la dit manquante, et il faut lui montrer son nouveau dossier.
 - Si un RAW et un JPEG portent le même nom, `IMG_1.xmp` appartient au RAW et `IMG_1.JPG.xmp` au JPEG.
 
 ## Installer
@@ -260,9 +301,13 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 | `simulate_rules` | simuler un rangement par règles |
 | `simulate_move` | simuler un rangement choisi photo par photo |
 | `read_simulation` | lire une simulation, page par page |
-| `apply_simulation` | proposer de l'appliquer, ce que vous acceptez ou refusez dans l'app |
-| `list_operations` | réponse, avancement et journal des rangements |
-| `undo_operation` | proposer d'annuler un rangement |
+| `apply_simulation` | proposer d'appliquer un rangement ou un renommage, ce que vous acceptez ou refusez dans l'app |
+| `simulate_rename` | simuler un renommage par lots |
+| `rotate_files` | proposer de corriger l'orientation de photos |
+| `find_duplicates` | chercher les doublons et lire les groupes |
+| `resolve_duplicates` | proposer la Corbeille, ou marquer rejetées |
+| `list_operations` | réponse, avancement et journal des opérations |
+| `undo_operation` | proposer d'annuler une opération |
 | `list_frame_presets` | modèles et préréglages de cadre |
 | `preview_frame` | voir une photo encadrée, sans rien écrire |
 | `save_frame_preset` | créer ou remplacer un préréglage de cadre |
@@ -270,7 +315,7 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 | `frames_status` | réponse, avancement et fichiers créés |
 | `undo` | annuler la dernière modification, si elle vient d'un agent |
 
-Aucun outil ne supprime ni ne modifie une photo. Aucun import, aucun déplacement et aucun export de cadres ne commence sans votre accord dans l'app. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf l'import, le rangement et l'export de cadres.
+Un agent ne peut ni déplacer, ni renommer, ni modifier, ni jeter une photo sans votre accord dans l'app ; les imports et les cadres le demandent aussi. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf ce qui demande votre accord.
 
 ## Confidentialité
 

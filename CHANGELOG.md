@@ -1,5 +1,17 @@
 # Versions
 
+## 0.6.0, décembre 2026
+
+Travailler en masse, et retirer les doublons. Première version qui peut écrire dans une photo, toujours après une confirmation.
+
+- Rotation dans les fichiers : seule la balise d'orientation des JPEG, TIFF et DNG change. Pour les RAW, HEIC et PNG, elle va dans le XMP.
+- Notes, couleurs et mots-clés dans les JPEG, HEIC et DNG, pour Lightroom. Désactivé au départ, à activer par type de fichier.
+- Renommage par lots (`F2`), avec les modèles de l'import, l'aperçu des vrais noms, les XMP et les paires RAW + JPEG.
+- Doublons (`⇧⌘D`) : copies identiques et exports ressemblants, côte à côte, avec une photo proposée à garder. Corbeille ou simple rejet, notes réunies sur la photo gardée.
+- Journal des opérations : tout s'annule. Une photo réécrite redevient identique à l'octet près.
+- Agents IA : renommage, rotation et doublons, après accord dans l'app.
+- Corrigé : dans un HEIC d'iPhone, les notes lues pouvaient être celles d'une image annexe.
+
 ## 0.5.0, décembre 2026
 
 Encadrer ses photos, pour les réseaux, un site ou un portfolio.
