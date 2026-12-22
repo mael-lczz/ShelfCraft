@@ -1,5 +1,19 @@
 # Versions
 
+## 0.5.0, décembre 2026
+
+Encadrer ses photos, pour les réseaux, un site ou un portfolio.
+
+- Espace « Cadres » (`⇧⌘F`) : aperçu en direct, peint par le même moteur que le fichier.
+- Six modèles de départ, tout est réglable : marges, fond (choisi ou tiré de la photo), coins, ombre, textes.
+- Textes à variables, avec police, graisse, taille et couleur par ligne. Une information absente disparaît proprement.
+- Noms d'appareils à votre goût, polices importées, et vos logos, associés à une marque ou à un boîtier.
+- Proportions et tailles pour Instagram, les stories et le web. JPEG, PNG, WebP, AVIF, en sRGB ou Display P3.
+- Informations de prise de vue conservées ou non, position GPS retirée d'office ; reprise depuis le RAW si l'export les a perdues.
+- Préréglages à enregistrer, dupliquer, exporter ; export de toute une sélection (`⇧⌘E`). Toujours de nouveaux fichiers.
+- Agents IA : voir un cadre, enregistrer un préréglage, proposer un export.
+- Corrigé : la barre d'indexation pouvait rester affichée alors que tout était lu.
+
 ## 0.4.0, décembre 2026
 
 Ranger par règles. Première version qui déplace des fichiers, toujours après une confirmation.

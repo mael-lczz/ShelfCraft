@@ -6,13 +6,13 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.4.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.5.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
 ## Your photos are never modified
 
-ShelfCraft never changes the contents or date of a photo. It only moves one when you ask, with “Sort” (see below): a confirmation tells you how many files are involved, and everything can be undone. No file is replaced or erased: whatever has to go is moved to the Trash. For your photos, the app writes to five places only:
+ShelfCraft never changes the contents or date of a photo. It only moves one when you ask, with “Sort” (see below): a confirmation tells you how many files are involved, and everything can be undone. No file is replaced or erased: whatever has to go is moved to the Trash. For your photos, the app writes to six places only:
 
 | What | Where |
 |---|---|
@@ -21,6 +21,7 @@ ShelfCraft never changes the contents or date of a photo. It only moves one when
 | `.xmp` files | next to rated photos |
 | Copies made by an import | in the folder you choose, never replacing a file |
 | Sorted photos | in the folders given by your rules, or chosen by hand |
+| Framed images | in the folder you choose on export, under a free name |
 
 Automated tests compare the hash of the photos before and after operations.
 
@@ -31,6 +32,7 @@ Automated tests compare the hash of the photos before and after operations.
 - **External disks**: recognized by their identifier, not their name. An unplugged disk keeps its photos, thumbnails and ratings on screen; pending XMP files are written when it comes back.
 - **Import**: cards and disks you plug in, with verified copies, optional subfolders and renaming (see below).
 - **Sorting by rules**: “if… then…”, with a simulation, a log and undo (see below).
+- **Frames**: a border and the shooting settings around the photo, for social media or a website (see below).
 - **Views**: grid, loupe with zoom, side-by-side comparison with linked zoom, survey of several photos, full screen, filmstrip.
 - **Collections**: albums, sets, smart collections that fill themselves, quick collection (see below).
 - **Stacks**: a RAW and its JPEG of the same name are grouped; `⌘G` stacks the photos you choose.
@@ -62,6 +64,7 @@ The app starts in French. To switch: « Préférences… » (`⌘,`) › « Gén
 | `⇧⌘I` | import photos |
 | `⇧⌘R` | sort by rules |
 | `⇧⌘M` | move to a folder |
+| `⇧⌘F` `⇧⌘E` | frames, export frames |
 | `⌘Z` `⇧⌘Z` | undo, redo |
 
 The full list is in “Help › Keyboard shortcuts…”.
@@ -118,6 +121,27 @@ Good to know:
 - To sort after each import: “After the import”, in the import window. The simulation opens at the end and waits for your approval.
 - To move photos without a rule: `⇧⌘M`.
 - Rules are readable TOML files, in `~/Library/Application Support/ShelfCraft/regles`. The `…` menu imports and exports them.
+
+## Framing photos
+
+“File › Frames” (`⇧⌘F`) shows the photo in its frame. What you see is what will be written.
+
+1. Pick a template: Polaroid, white or black band, even margin, text on photo, minimal.
+2. On the right, adjust the margins, background, corners, shadow and text. Sizes are a percentage of the photo's short side, so the frame keeps its proportions at every size.
+3. In a text, variables take the photo's values: `{camera} · {focal} · f/{aperture} · {shutter} · ISO {iso}`. If one is missing, it goes away with its separator; if all are missing, the whole line goes.
+4. Choose the size (Instagram, stories, web…), the format and the folder.
+5. Select one or more photos, then “Export” (`⇧⌘E`).
+
+Good to know:
+
+- **Nothing is ever replaced**: an export creates new files, with a number added if the name is taken.
+- The GPS position is not copied unless you ask for it.
+- “DC-S5M2” can show as “Lumix S5 II”: give each camera a name in “Logos and cameras…”.
+- ShelfCraft comes with no logo. Import your own as SVG or PNG, and say which brands or cameras they are for.
+- `{place}` comes from the photo's `Place|…` keyword, or from what you type.
+- A RAW is framed from its embedded preview; the app warns you when it is small. Framing the export from Lightroom or LightCraft works better.
+- If that export has lost its information, the app offers to use that of the RAW with the same name.
+- “Save the preset” keeps every setting. Presets are TOML files, in `~/Library/Application Support/ShelfCraft/cadres`.
 
 ## With Lightroom, LightCraft and others
 
@@ -241,9 +265,14 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 | `apply_simulation` | suggest applying it, which you accept or decline in the app |
 | `list_operations` | answer, progress and sorting log |
 | `undo_operation` | suggest undoing a sort |
+| `list_frame_presets` | frame templates and presets |
+| `preview_frame` | see a framed photo, without writing anything |
+| `save_frame_preset` | create or replace a frame preset |
+| `make_frames` | suggest a frame export, which you accept or decline in the app |
+| `frames_status` | answer, progress and files created |
 | `undo` | undo the last change, if an agent made it |
 
-No tool deletes or modifies a photo. No import and no move starts without your approval in the app. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except importing and sorting.
+No tool deletes or modifies a photo. No import, no move and no frame export starts without your approval in the app. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except importing, sorting and exporting frames.
 
 ## Privacy
 
@@ -271,6 +300,8 @@ The bench reads the folder and writes nothing to it; its catalog is temporary. M
 | 1,000 RAW files indexed with thumbnails | 1.0 s | < 20 s |
 | Loupe, 1,920 px image | 7 ms | < 50 ms |
 | Loupe, Retina screen, no preloading | 54 ms | < 50 ms |
+| Frame, preview at each adjustment | 17 ms | |
+| Frame exported at 2,048 px | 51 ms per photo | |
 | Peak memory | 211 MB | |
 
 In normal use, neighboring photos are prepared in advance.
@@ -282,7 +313,8 @@ In normal use, neighboring photos are prepared in advance.
 | `crates/core` | Model, filters, sorting, name templates, rules, settings, translations |
 | `crates/media` | Format reading, EXIF, previews, color, XMP |
 | `crates/catalog` | SQLite database and migrations |
-| `crates/engine` | Indexing, importing, sorting, watching, cache, history, XMP writing |
+| `crates/frames` | Frame rendering: text, logos, encoding |
+| `crates/engine` | Indexing, importing, sorting, frames, watching, cache, history, XMP writing |
 | `crates/platform-macos` | Disks, Trash and HEIC (Apple APIs) |
 | `crates/mcp` | MCP server, channel with the app, agent connection |
 | `crates/ui` | egui interface and end-to-end tests |

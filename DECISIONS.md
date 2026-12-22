@@ -25,6 +25,10 @@ Les choix techniques de ShelfCraft et leur raison. Modèle suivi : StoryCraft (s
 | XMP | `quick-xml` pour repérer nos champs, puis remplacement sur place | `xmp_toolkit` : bibliothèque C++ d'Adobe. Reconstruire le fichier risquerait d'abîmer les données des autres apps |
 | Couleurs | `moxcms` | |
 | Réduction d'image | `fast_image_resize` | |
+| Texte des cadres | `harfrust` et `skrifa`, tracé par `tiny-skia` | Le texte SVG de `resvg` : ni chiffres tabulaires, ni mesure simple d'une ligne |
+| Logos SVG | `resvg` | |
+| WebP | `webp`, donc libwebp, en C | L'encodeur Rust de `image` : sans perte seulement, des fichiers trois à dix fois plus lourds |
+| AVIF | `ravif`, en Rust | |
 | Base | `rusqlite`, SQLite compilé avec l'app | Aucune base Rust n'a la même maturité |
 | Surveillance des dossiers | `notify` (FSEvents) | |
 | Empreintes | `xxhash-rust` (xxh3), `blake3` dans les tests | |
@@ -102,6 +106,18 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Après un import** : la simulation s'ouvre, rien n'est appliqué d'office.
 - **Agents IA** : ils simulent librement ; appliquer et annuler demandent un clic. Une simulation remplacée ne peut plus être appliquée.
 
+## Cadres
+
+- **Un seul rendu** : l'aperçu et le fichier sortent de la même fonction, à deux tailles. Toutes les mesures sont relatives au petit côté de la photo ; le texte est un tracé, sans ajustement aux pixels. Un test compare les deux.
+- **Une seule compression** : la photo est lue une fois, redimensionnée en Lanczos, encodée une fois.
+- **Couleurs** : on travaille dans l'espace du fichier final, choisi d'après la photo. L'encodeur AVIF suppose du sRGB : l'image est remise dans un fichier qui annonce son vrai espace. Vérifié en relisant les quatre formats avec macOS.
+- **EXIF** : un bloc neuf avec les champs utiles, recopiés tels quels. Pas de vignette ni de notes du fabricant, et pas de position GPS sauf demande.
+- **« f/1.8 » avec un point**, même en français : c'est une notation.
+- **Valeur absente** : elle emporte son morceau de texte et un séparateur. Une ligne dont aucune variable n'a de valeur ne s'affiche pas, même si elle contient du texte fixe.
+- **RAW de même nom** : dans le même dossier d'abord, ailleurs seulement s'il est unique. Jamais repris sans le demander.
+- **Logos** : aucun n'est fourni, ce sont des marques. Un SVG importé ne peut lire aucun autre fichier.
+- **Agents IA** : ils voient un cadre librement ; écrire des images demande un clic, comme pour un import.
+
 ## Performance
 
 - Rien de ce qui touche au disque ne passe par le fil de l'interface.
@@ -128,6 +144,8 @@ V0.3, 22 décembre 2026, face à la V0.2 dans les mêmes conditions : aucun éca
 
 V0.4, 22 décembre 2026, face à la V0.3 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,01 à 1,07 s puis 1,00 à 1,01 s ; mémoire : 209 à 216 Mo puis 209 à 211 Mo). Simuler le rangement de 100 000 fichiers par dix règles prend 1,3 s, à côté de l'interface : 3,2 ms au pire par image pendant ce temps, 0,7 ms en médiane en faisant défiler le tableau.
 
+V0.5, 22 décembre 2026, face à la V0.4 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 0,97 à 1,04 s puis 0,97 s ; mémoire : 206 à 211 Mo puis 211 à 212 Mo ; défilement de 100 000 photos : 1,2 ms en médiane, 3,5 ms au pire). Cadres, sur des RW2 de 24 Mpx : aperçu en 167 ms, puis 17 ms à chaque réglage ; export en 2 048 px à 51 ms par photo.
+
 ## Limites connues
 
 - Les RAW s'affichent avec leur aperçu intégré. Certains sont petits : 960 × 720 sur des DNG de drone DJI.
@@ -139,4 +157,5 @@ V0.4, 22 décembre 2026, face à la V0.3 dans les mêmes conditions : aucun éca
 - Deux cartes formatées à la même seconde en exFAT ont le même UUID : ShelfCraft les confond.
 - Les vidéos ne sont pas importées.
 - Lightroom ne suit pas les photos déplacées par ShelfCraft.
+- Cadres : pas de réglage de l'espacement des lettres, ni d'emojis en couleur.
 - Un rangement ne supprime pas les dossiers vides qu'il laisse derrière lui.

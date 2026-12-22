@@ -6,13 +6,13 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.4.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.5.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
 ## Vos photos ne sont jamais modifiées
 
-ShelfCraft ne change jamais le contenu ni la date d'une photo. Elle n'en déplace que si vous le demandez, avec « Ranger » (voir plus bas) : une confirmation dit combien de fichiers sont concernés, et tout s'annule. Aucun fichier n'est remplacé ni effacé : ce qui doit partir va à la Corbeille. Pour vos photos, l'app n'écrit qu'à cinq endroits :
+ShelfCraft ne change jamais le contenu ni la date d'une photo. Elle n'en déplace que si vous le demandez, avec « Ranger » (voir plus bas) : une confirmation dit combien de fichiers sont concernés, et tout s'annule. Aucun fichier n'est remplacé ni effacé : ce qui doit partir va à la Corbeille. Pour vos photos, l'app n'écrit qu'à six endroits :
 
 | Quoi | Où |
 |---|---|
@@ -21,6 +21,7 @@ ShelfCraft ne change jamais le contenu ni la date d'une photo. Elle n'en déplac
 | Fichiers `.xmp` | à côté des photos notées |
 | Copies faites par un import | dans le dossier choisi, sans jamais remplacer un fichier |
 | Photos rangées | dans les dossiers donnés par vos règles, ou choisis à la main |
+| Images encadrées | dans le dossier choisi à l'export, sous un nom libre |
 
 Les tests automatiques comparent l'empreinte des photos avant et après les opérations.
 
@@ -31,6 +32,7 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 - **Disques externes** : reconnus par leur identifiant, pas par leur nom. Débranché, un disque garde ses photos, ses vignettes et ses notes à l'écran ; les XMP en attente sont écrits quand il revient.
 - **Import** : cartes et disques branchés, avec copie vérifiée, sous-dossiers et renommage facultatifs (voir plus bas).
 - **Rangement par règles** : « si… alors… », avec simulation, journal et annulation (voir plus bas).
+- **Cadres** : marge et réglages de prise de vue autour de la photo, pour les réseaux ou un site (voir plus bas).
 - **Vues** : grille, loupe avec zoom, comparaison de deux photos au zoom lié, ensemble de plusieurs photos, plein écran, pellicule.
 - **Collections** : albums, ensembles, collections dynamiques qui se remplissent seules, collection rapide (voir plus bas).
 - **Piles** : un RAW et son JPEG de même nom sont groupés ; `⌘G` empile les photos de votre choix.
@@ -60,6 +62,7 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 | `⇧⌘I` | importer des photos |
 | `⇧⌘R` | ranger par règles |
 | `⇧⌘M` | déplacer vers un dossier |
+| `⇧⌘F` `⇧⌘E` | cadres, exporter les cadres |
 | `⌘Z` `⇧⌘Z` | annuler, rétablir |
 
 La liste complète est dans « Aide › Raccourcis clavier… ».
@@ -116,6 +119,27 @@ Branchez une carte ou un disque : ShelfCraft propose l'import. La fenêtre s'ouv
 - Pour ranger après chaque import : « Après l'import », dans la fenêtre d'import. La simulation s'ouvre à la fin, et attend votre accord.
 - Pour déplacer des photos sans règle : `⇧⌘M`.
 - Les règles sont des fichiers TOML lisibles, dans `~/Library/Application Support/ShelfCraft/regles`. Le menu `…` les importe et les exporte.
+
+## Encadrer des photos
+
+« Fichier › Cadres » (`⇧⌘F`) montre la photo dans son cadre. Ce que vous voyez est ce qui sera écrit.
+
+1. Choisissez un modèle : Polaroid, bandeau blanc ou noir, marge uniforme, texte sur la photo, minimal.
+2. À droite, réglez les marges, le fond, les coins, l'ombre et les textes. Les mesures sont en pourcentage du petit côté de la photo : le cadre garde ses proportions à toutes les tailles.
+3. Dans un texte, les variables prennent les valeurs de la photo : `{boîtier} · {focale} · f/{ouverture} · {vitesse} · ISO {iso}`. Si l'une manque, elle disparaît avec son séparateur ; si toutes manquent, la ligne entière.
+4. Choisissez la taille (Instagram, stories, web…), le format et le dossier.
+5. Choisissez une ou plusieurs photos, puis « Exporter » (`⇧⌘E`).
+
+À savoir :
+
+- **Rien n'est jamais remplacé** : un export crée de nouveaux fichiers, avec un numéro si le nom est pris.
+- La position GPS n'est pas recopiée, sauf si vous le demandez.
+- « DC-S5M2 » peut s'afficher « Lumix S5 II » : donnez un nom à chaque appareil dans « Logos et appareils… ».
+- ShelfCraft ne fournit aucun logo. Importez les vôtres en SVG ou en PNG, et dites pour quelles marques ou quels boîtiers.
+- `{lieu}` vient du mot-clé `Lieu|…` de la photo, ou de ce que vous écrivez.
+- Un RAW est encadré à partir de son aperçu intégré ; l'app prévient s'il est petit. Mieux vaut encadrer l'export de Lightroom ou de LightCraft.
+- Si cet export a perdu ses informations, l'app propose de reprendre celles du RAW de même nom.
+- Le bouton « Enregistrer le préréglage » garde tous les réglages. Les préréglages sont des fichiers TOML, dans `~/Library/Application Support/ShelfCraft/cadres`.
 
 ## Avec Lightroom, LightCraft et les autres
 
@@ -239,9 +263,14 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 | `apply_simulation` | proposer de l'appliquer, ce que vous acceptez ou refusez dans l'app |
 | `list_operations` | réponse, avancement et journal des rangements |
 | `undo_operation` | proposer d'annuler un rangement |
+| `list_frame_presets` | modèles et préréglages de cadre |
+| `preview_frame` | voir une photo encadrée, sans rien écrire |
+| `save_frame_preset` | créer ou remplacer un préréglage de cadre |
+| `make_frames` | proposer un export de cadres, que vous acceptez ou refusez dans l'app |
+| `frames_status` | réponse, avancement et fichiers créés |
 | `undo` | annuler la dernière modification, si elle vient d'un agent |
 
-Aucun outil ne supprime ni ne modifie une photo. Aucun import et aucun déplacement ne commence sans votre accord dans l'app. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf l'import et le rangement.
+Aucun outil ne supprime ni ne modifie une photo. Aucun import, aucun déplacement et aucun export de cadres ne commence sans votre accord dans l'app. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf l'import, le rangement et l'export de cadres.
 
 ## Confidentialité
 
@@ -269,6 +298,8 @@ Le bench lit le dossier sans rien y écrire ; son catalogue est temporaire. Mesu
 | 1 000 RAW indexés avec vignettes | 1,0 s | < 20 s |
 | Loupe, image de 1 920 px | 7 ms | < 50 ms |
 | Loupe, écran Retina, sans préchargement | 54 ms | < 50 ms |
+| Cadre, aperçu à chaque réglage | 17 ms | |
+| Cadre exporté en 2 048 px | 51 ms par photo | |
 | Mémoire au plus haut | 211 Mo | |
 
 En usage normal, les photos voisines sont préparées d'avance.
@@ -280,7 +311,8 @@ En usage normal, les photos voisines sont préparées d'avance.
 | `crates/core` | Modèle, filtres, tris, modèles de noms, règles, réglages, traductions |
 | `crates/media` | Lecture des formats, EXIF, aperçus, couleurs, XMP |
 | `crates/catalog` | Base SQLite et migrations |
-| `crates/engine` | Indexation, import, rangement, surveillance, cache, historique, écriture des XMP |
+| `crates/frames` | Rendu des cadres : texte, logos, encodage |
+| `crates/engine` | Indexation, import, rangement, cadres, surveillance, cache, historique, écriture des XMP |
 | `crates/platform-macos` | Disques, Corbeille et HEIC (API d'Apple) |
 | `crates/mcp` | Serveur MCP, canal avec l'app, connexion aux agents |
 | `crates/ui` | Interface egui et tests de bout en bout |
