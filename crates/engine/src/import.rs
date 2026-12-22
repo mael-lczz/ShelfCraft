@@ -630,16 +630,16 @@ impl Engine {
 #[derive(Default)]
 pub struct Preview {
     key: u64,
-    shown: Option<Result<Plan, String>>,
+    shown: Option<Result<Arc<Plan>, String>>,
     busy: Arc<AtomicBool>,
     slot: Arc<std::sync::Mutex<Option<(u64, Result<Plan, String>)>>>,
 }
 
 impl Preview {
     /// Le plan pour `key`, ou le précédent en attendant ; `true` : à jour.
-    pub fn get(&mut self, e: &Arc<Engine>, key: u64, b: &Arc<Browse>, ids: impl FnOnce() -> HashSet<PhotoId>, o: &ImportOptions) -> (Option<&Result<Plan, String>>, bool) {
+    pub fn get(&mut self, e: &Arc<Engine>, key: u64, b: &Arc<Browse>, ids: impl FnOnce() -> HashSet<PhotoId>, o: &ImportOptions) -> (Option<&Result<Arc<Plan>, String>>, bool) {
         if let Some((k, r)) = lock(&self.slot).take() {
-            (self.key, self.shown) = (k, Some(r));
+            (self.key, self.shown) = (k, Some(r.map(Arc::new)));
         }
         let fresh = self.shown.is_some() && self.key == key;
         if !fresh && !self.busy.swap(true, Ordering::Relaxed) {

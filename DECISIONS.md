@@ -69,13 +69,23 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Empreinte** : xxh3 de la taille, du début et de la fin du fichier. Elle sert à reconnaître une photo déplacée.
 - **Disques** : identifiés par leur UUID, jamais par `/Volumes/Nom`.
 
+## Import
+
+- **Copie** : fichier temporaire à côté de la destination, relu sans passer par la mémoire cache et comparé à l'original, puis renommé. Le nom est réservé d'abord : deux programmes ne peuvent pas écrire le même.
+- **Déjà importée** : reconnue par son empreinte, gardée même si la photo est ensuite retirée de la bibliothèque.
+- **Rien n'est supprimé sur la carte**, et l'app ne le propose pas.
+- **Noms** : modèles dans `core/src/rename.rs`, qui serviront au renommage par lots. Les noms de variables français et anglais sont compris dans les deux langues.
+- **Renommage** : décoché à chaque ouverture de la fenêtre, pour ne jamais renommer par habitude.
+- **Agents IA** : un import demandé par un agent attend un clic. La touche Entrée ne suffit pas, l'utilisateur est peut-être en train de trier. Sans interface, l'import est refusé.
+- **Carte ou disque** : une carte a un dossier `DCIM`. Le lecteur SD d'un MacBook Pro se déclare interne : on regarde aussi si le volume est éjectable.
+
 ## Performance
 
 - Rien de ce qui touche au disque ne passe par le fil de l'interface.
 - Ordre de travail : ce qui est à l'écran, puis les photos voisines, puis l'indexation.
 - Une grande image jusqu'à deux fois trop grande est envoyée telle quelle à la carte graphique, qui la réduit. En loupe Retina, le changement de photo passe ainsi de 85 à 54 ms sans préchargement.
 
-Mesures du 14 décembre 2026, MacBook Pro 14" M5 Pro, version optimisée, fichiers déjà en mémoire cache :
+Mesures de la V0.1, 14 décembre 2026, MacBook Pro 14" M5 Pro, version optimisée, fichiers déjà en mémoire cache :
 
 | Mesure | 1 000 RW2 |
 |---|---|
@@ -89,6 +99,8 @@ Mesures du 14 décembre 2026, MacBook Pro 14" M5 Pro, version optimisée, fichie
 
 Avec 100 000 photos fictives : ouverture en 0,4 s, 1,4 ms de calcul par image au défilement en médiane, 4,8 ms au pire (il faut rester sous 8,3 ms pour 120 Hz). Ce calcul ne compte pas l'affichage par la carte graphique.
 
+V0.2, 22 décembre 2026 : les deux versions mesurées à la suite, deux fois, sur les mêmes 1 000 RW2. Aucun écart au-delà des variations d'une mesure à l'autre (indexation : 1,02 à 1,15 s en V0.1, 1,06 à 1,19 s en V0.2 ; mémoire : 211 et 214 Mo).
+
 ## Limites connues
 
 - Les RAW s'affichent avec leur aperçu intégré. Certains sont petits : 960 × 720 sur des DNG de drone DJI.
@@ -97,3 +109,5 @@ Avec 100 000 photos fictives : ouverture en 0,4 s, 1,4 ms de calcul par image au
 - Lightroom Classic n'était pas disponible pour les tests.
 - macOS seulement. Le code commun est séparé de `platform-macos`, mais rien n'a été essayé sous Windows ou Linux.
 - L'app n'est pas notariée par Apple.
+- Deux cartes formatées à la même seconde en exFAT ont le même UUID : ShelfCraft les confond.
+- Les vidéos ne sont pas importées.

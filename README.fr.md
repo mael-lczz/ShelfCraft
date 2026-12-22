@@ -2,23 +2,24 @@
 
 **Trier ses photos très vite, là où elles sont, hors ligne et sans compte.**
 
-ShelfCraft est une application native de bibliothèque photo, écrite surtout en Rust (egui), pour macOS sur puce Apple. Elle indexe les photos dans leurs dossiers, ne les copie jamais dans une bibliothèque à elle, et permet de les trier, les noter et les étiqueter au clavier. Notes, couleurs et mots-clés sont écrits dans des fichiers XMP à côté des photos, pour que les autres apps les relisent.
+ShelfCraft est une application native de bibliothèque photo, écrite surtout en Rust (egui), pour macOS sur puce Apple. Elle indexe les photos dans leurs dossiers, ne les enferme jamais dans une bibliothèque à elle, et permet de les trier, les noter et les étiqueter au clavier. Notes, couleurs et mots-clés sont écrits dans des fichiers XMP à côté des photos, pour que les autres apps les relisent.
 
 *[Read in English](README.md)*
 
-Version 0.1.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.2.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
 ## Vos photos ne sont jamais modifiées
 
-ShelfCraft ne change ni le contenu, ni le nom, ni la date, ni l'emplacement d'une photo, et n'en supprime aucune. Pour vos photos, l'app n'écrit qu'à trois endroits :
+ShelfCraft ne change ni le contenu, ni le nom, ni la date, ni l'emplacement d'une photo, et n'en supprime aucune, sur une carte mémoire non plus. Pour vos photos, l'app n'écrit qu'à quatre endroits :
 
 | Quoi | Où |
 |---|---|
 | Catalogue et réglages | `~/Library/Application Support/ShelfCraft` |
 | Vignettes (elles se refont si on les supprime) | `~/Library/Caches/ShelfCraft` |
 | Fichiers `.xmp` | à côté des photos notées |
+| Copies faites par un import | dans le dossier choisi, sans jamais remplacer un fichier |
 
 Les tests automatiques comparent l'empreinte des photos avant et après les opérations.
 
@@ -27,6 +28,7 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 - **Formats** : RW2, CR2, CR3, DNG, HEIC, JPEG, PNG, TIFF. Les RAW s'affichent avec l'aperçu JPEG rangé dans le fichier ; ShelfCraft ne les développe pas.
 - **Dossiers sur place** : ajoutez un dossier, ses sous-dossiers suivent. Les changements faits dans le Finder ou par une autre app apparaissent tout seuls.
 - **Disques externes** : reconnus par leur identifiant, pas par leur nom. Débranché, un disque garde ses photos, ses vignettes et ses notes à l'écran ; les XMP en attente sont écrits quand il revient.
+- **Import** : cartes et disques branchés, avec copie vérifiée, sous-dossiers et renommage facultatifs (voir plus bas).
 - **Vues** : grille, loupe avec zoom, plein écran, pellicule, panneaux des dossiers et des informations (histogramme, prise de vue, mots-clés).
 - **Tri au clavier** : les raccourcis de Lightroom Classic, modifiables. Les chiffres marchent sans Maj sur un clavier AZERTY.
 - **Filtres et tris** : note, drapeau, couleur, type, boîtier, objectif, mot-clé, dates, nom.
@@ -46,9 +48,30 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 | `⌘[` `⌘]` | pivoter (sur AZERTY, les deux touches à droite du P) |
 | `⌘K` | ajouter des mots-clés (`Lieu\|Paris` crée une hiérarchie) |
 | `⌘F` | rechercher par nom |
+| `⇧⌘I` | importer des photos |
 | `⌘Z` `⇧⌘Z` | annuler, rétablir |
 
 La liste complète est dans « Aide › Raccourcis clavier… ».
+
+## Importer depuis une carte ou un disque
+
+Branchez une carte ou un disque : ShelfCraft propose l'import. La fenêtre s'ouvre aussi avec `⇧⌘I`, sur n'importe quel dossier.
+
+1. Les photos sont rangées par jour. Celles déjà importées sont grisées et décochées. Cochez par photo, par jour, par type, ou tout ; Maj + clic coche une suite.
+2. Choisissez « Copier dans un dossier » (une carte) ou « Indexer sur place » (un disque qui garde ses photos, rien n'est copié).
+3. Pour une copie, choisissez la destination et, si vous voulez, des sous-dossiers comme `{année}/{année}-{mois}-{jour}`.
+4. « Renommer les copies » est décoché à chaque ouverture. Une fois coché, un modèle comme `{date}_{projet}_{compteur}` s'applique, et l'aperçu montre les vrais noms.
+5. Cliquez sur « Importer » : le tri peut commencer dès la première vignette.
+
+À savoir :
+
+- Chaque copie est relue sur le disque et comparée à l'original. Un import interrompu ne laisse aucune photo incomplète ; relancez-le, ce qui est déjà copié est reconnu.
+- Si un nom est déjà pris, un numéro est ajouté. Rien n'est remplacé.
+- Le fichier XMP et le JPEG de même nom suivent leur RAW et prennent le même nom.
+- **Les vidéos ne sont pas importées** : copiez-les avant de formater la carte.
+- Le dossier de destination rejoint la bibliothèque, avec les photos qu'il contient déjà.
+- « Imports récents », à gauche, garde les imports des 30 derniers jours. L'historique complet est dans « Fichier › Historique des imports… ».
+- Pour chaque disque : toujours proposer, indexer sur place ou ignorer (clic droit sur son nom). Fenêtre, bandeau ou rien du tout : « Préférences › Import ».
 
 ## Avec Lightroom, LightCraft et les autres
 
@@ -154,9 +177,13 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 | `view_photos` | voir les photos en basse définition |
 | `mark_photos` | note, drapeau, couleur, mots-clés, rotation |
 | `save_metadata` | écrire les XMP en attente |
+| `list_volumes` | cartes et disques branchés |
+| `read_volume` | contenu d'une carte ou d'un dossier, avant l'import |
+| `import_photos` | proposer un import, que vous acceptez ou refusez dans l'app |
+| `import_status` | réponse, avancement et historique des imports |
 | `undo` | annuler la dernière modification, si elle vient d'un agent |
 
-Aucun outil ne supprime, ne déplace ni ne modifie une photo. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app.
+Aucun outil ne supprime, ne déplace ni ne modifie une photo, et aucun import ne commence sans votre accord dans l'app. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf l'import.
 
 ## Confidentialité
 
@@ -192,10 +219,10 @@ En usage normal, les photos voisines sont préparées d'avance.
 
 | Dossier | Rôle |
 |---|---|
-| `crates/core` | Modèle, filtres, tris, réglages, traductions |
+| `crates/core` | Modèle, filtres, tris, modèles de noms, réglages, traductions |
 | `crates/media` | Lecture des formats, EXIF, aperçus, couleurs, XMP |
 | `crates/catalog` | Base SQLite et migrations |
-| `crates/engine` | Indexation, surveillance, cache, historique, écriture des XMP |
+| `crates/engine` | Indexation, import, surveillance, cache, historique, écriture des XMP |
 | `crates/platform-macos` | Disques et HEIC (API d'Apple) |
 | `crates/mcp` | Serveur MCP, canal avec l'app, connexion aux agents |
 | `crates/ui` | Interface egui et tests de bout en bout |

@@ -127,7 +127,7 @@ impl ImportView {
             keywords: keywords::parse_list(&self.keywords),
         }
     }
-    fn plan(&mut self, e: &Arc<Engine>, prefs: &ImportPrefs) -> (Option<Result<Plan, String>>, bool) {
+    fn plan(&mut self, e: &Arc<Engine>, prefs: &ImportPrefs) -> (Option<Result<Arc<Plan>, String>>, bool) {
         let Some(b) = self.browse.clone() else { return (None, false) };
         if self.mode == ImportMode::Index || prefs.dest.is_none() || !b.shelf().done() {
             return (None, false);
@@ -135,9 +135,11 @@ impl ImportView {
         let o = self.options(prefs);
         let mut h = std::hash::DefaultHasher::new();
         (format!("{o:?}"), self.ticks, b.shelf().rev).hash(&mut h);
-        let ids = self.chosen();
-        let (r, fresh) = self.preview.get(e, h.finish(), &b, || ids, &o);
-        (r.cloned(), fresh)
+        let mut preview = std::mem::take(&mut self.preview);
+        let (r, fresh) = preview.get(e, h.finish(), &b, || self.chosen(), &o);
+        let r = r.cloned();
+        self.preview = preview;
+        (r, fresh)
     }
 }
 
@@ -445,7 +447,7 @@ impl App {
         });
     }
 
-    fn import_bottom(&mut self, ui: &mut Ui, v: &ImportView, t: &Totals, plan: Option<&Result<Plan, String>>, fresh: bool, act: &mut Act) {
+    fn import_bottom(&mut self, ui: &mut Ui, v: &ImportView, t: &Totals, plan: Option<&Result<Arc<Plan>, String>>, fresh: bool, act: &mut Act) {
         Panel::bottom("import-status").exact_size(46.0).frame(Frame::new().fill(theme::background()).inner_margin(Margin::symmetric(12, 0))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let copy = v.mode == ImportMode::Copy;
@@ -489,7 +491,7 @@ impl App {
         });
     }
 
-    fn import_options(&mut self, ui: &mut Ui, v: &mut ImportView, t: &Totals, plan: Option<&Result<Plan, String>>, fresh: bool) {
+    fn import_options(&mut self, ui: &mut Ui, v: &mut ImportView, t: &Totals, plan: Option<&Result<Arc<Plan>, String>>, fresh: bool) {
         section(ui, tr("Que faire des photos ?"));
         for (m, l) in [(ImportMode::Copy, tr("Copier dans un dossier")), (ImportMode::Index, tr("Indexer sur place"))] {
             if ui.radio(v.mode == m, l).clicked() {
@@ -531,7 +533,7 @@ impl App {
         }
     }
 
-    fn destination(&mut self, ui: &mut Ui, plan: Option<&Result<Plan, String>>) {
+    fn destination(&mut self, ui: &mut Ui, plan: Option<&Result<Arc<Plan>, String>>) {
         section(ui, tr("Destination"));
         let dest = self.settings.import.dest.clone();
         ui.horizontal(|ui| {

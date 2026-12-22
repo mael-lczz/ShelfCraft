@@ -2,23 +2,24 @@
 
 **Sort your photos fast, where they are, offline and without an account.**
 
-ShelfCraft is a native photo library app written mostly in Rust (egui), for macOS on Apple Silicon. It indexes photos in their own folders, never copies them into a library of its own, and lets you cull, rate and tag them from the keyboard. Ratings, labels and keywords go to XMP files next to the photos, so that other apps can read them.
+ShelfCraft is a native photo library app written mostly in Rust (egui), for macOS on Apple Silicon. It indexes photos in their own folders, never locks them into a library of its own, and lets you cull, rate and tag them from the keyboard. Ratings, labels and keywords go to XMP files next to the photos, so that other apps can read them.
 
 *[Lire en français](README.fr.md)*
 
-Version 0.1.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.2.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
 ## Your photos are never modified
 
-ShelfCraft changes neither the contents, name, date nor location of a photo, and deletes none. For your photos, the app writes to three places only:
+ShelfCraft changes neither the contents, name, date nor location of a photo, and deletes none, memory cards included. For your photos, the app writes to four places only:
 
 | What | Where |
 |---|---|
 | Catalog and settings | `~/Library/Application Support/ShelfCraft` |
 | Thumbnails (rebuilt if deleted) | `~/Library/Caches/ShelfCraft` |
 | `.xmp` files | next to rated photos |
+| Copies made by an import | in the folder you choose, never replacing a file |
 
 Automated tests compare the hash of the photos before and after operations.
 
@@ -27,6 +28,7 @@ Automated tests compare the hash of the photos before and after operations.
 - **Formats**: RW2, CR2, CR3, DNG, HEIC, JPEG, PNG, TIFF. RAW files are shown with the JPEG preview stored in the file; ShelfCraft does not develop them.
 - **Folders in place**: add a folder and its subfolders follow. Changes made in the Finder or by another app show up by themselves.
 - **External disks**: recognized by their identifier, not their name. An unplugged disk keeps its photos, thumbnails and ratings on screen; pending XMP files are written when it comes back.
+- **Import**: cards and disks you plug in, with verified copies, optional subfolders and renaming (see below).
 - **Views**: grid, loupe with zoom, full screen, filmstrip, folders and info panels (histogram, capture settings, keywords).
 - **Keyboard culling**: Lightroom Classic shortcuts, customizable. Digits need no Shift on an AZERTY keyboard.
 - **Filters and sorting**: rating, flag, color, type, camera, lens, keyword, dates, name.
@@ -48,9 +50,30 @@ The app starts in French. To switch: « Préférences… » (`⌘,`) › « Gén
 | `⌘[` `⌘]` | rotate |
 | `⌘K` | add keywords (`Place\|Paris` makes a hierarchy) |
 | `⌘F` | search by name |
+| `⇧⌘I` | import photos |
 | `⌘Z` `⇧⌘Z` | undo, redo |
 
 The full list is in “Help › Keyboard shortcuts…”.
+
+## Importing from a card or a disk
+
+Plug in a card or a disk and ShelfCraft offers to import it. The window also opens with `⇧⌘I`, on any folder.
+
+1. Photos are grouped by day. Those already imported are greyed out and unticked. Tick by photo, by day, by type, or all of them; Shift + click ticks a range.
+2. Choose “Copy to a folder” (a card) or “Index in place” (a disk that keeps its photos, nothing is copied).
+3. For a copy, choose the destination and, if you like, subfolders such as `{year}/{year}-{month}-{day}`.
+4. “Rename the copies” is unticked every time the window opens. Once ticked, a template such as `{date}_{project}_{counter}` applies, and the preview shows the real names.
+5. Click “Import”: you can start culling from the first thumbnail.
+
+Good to know:
+
+- Every copy is read back from the disk and compared with the original. An interrupted import leaves no incomplete photo; run it again and what is already copied is recognized.
+- If a name is taken, a number is added. Nothing is replaced.
+- The XMP file and the JPEG with the same name follow their RAW and take the same name.
+- **Videos are not imported**: copy them before formatting the card.
+- The destination folder joins the library, along with the photos it already contains.
+- “Recent imports”, on the left, keeps the imports of the last 30 days. The full history is in “File › Import history…”.
+- For each disk: always offer, index in place or ignore (right-click its name). Window, banner or nothing at all: “Preferences › Import”.
 
 ## With Lightroom, LightCraft and others
 
@@ -156,9 +179,13 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 | `view_photos` | see photos in low resolution |
 | `mark_photos` | rating, flag, color, keywords, rotation |
 | `save_metadata` | write pending XMP files |
+| `list_volumes` | cards and disks plugged in |
+| `read_volume` | content of a card or folder, before importing |
+| `import_photos` | offer an import, which you accept or decline in the app |
+| `import_status` | answer, progress and import history |
 | `undo` | undo the last change, if an agent made it |
 
-No tool deletes, moves or modifies a photo. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app.
+No tool deletes, moves or modifies a photo, and no import starts without your approval in the app. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except importing.
 
 ## Privacy
 
@@ -194,10 +221,10 @@ In normal use, neighboring photos are prepared in advance.
 
 | Folder | Role |
 |---|---|
-| `crates/core` | Model, filters, sorting, settings, translations |
+| `crates/core` | Model, filters, sorting, name templates, settings, translations |
 | `crates/media` | Format reading, EXIF, previews, color, XMP |
 | `crates/catalog` | SQLite database and migrations |
-| `crates/engine` | Indexing, watching, cache, history, XMP writing |
+| `crates/engine` | Indexing, importing, watching, cache, history, XMP writing |
 | `crates/platform-macos` | Disks and HEIC (Apple APIs) |
 | `crates/mcp` | MCP server, channel with the app, agent connection |
 | `crates/ui` | egui interface and end-to-end tests |

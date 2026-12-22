@@ -1,5 +1,17 @@
 # Versions
 
+## 0.2.0, décembre 2026
+
+Importer depuis les cartes et les disques.
+
+- Cartes et disques détectés quand on les branche : fenêtre, bandeau ou rien, et un choix retenu pour chaque disque. Bouton pour éjecter.
+- Fenêtre d'import : photos par jour, déjà importées grisées, sélection par photo, jour ou type.
+- Copie vérifiée vers un dossier, avec sous-dossiers facultatifs, ou indexation sur place. Les XMP et les paires RAW + JPEG se suivent.
+- Renommage facultatif des copies, avec aperçu des vrais noms et modèles à enregistrer.
+- Tri possible pendant l'import, mots-clés à l'import, « Imports récents » et historique.
+- Agents IA : voir les disques et le contenu d'une carte, proposer un import, suivre son avancement.
+- Corrigé : éjecter un disque pouvait marquer ses photos comme disparues au lieu de débranchées.
+
 ## 0.1.0, décembre 2026
 
 Première version.
