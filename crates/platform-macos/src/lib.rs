@@ -33,6 +33,21 @@ impl Platform for Mac {
     fn eject(&self, mount: &Path) -> Result<(), String> {
         volumes::eject(mount)
     }
+    fn trash(&self, path: &Path) -> Result<(), String> {
+        volumes::trash(path)
+    }
+    fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::from);
+        let (a, b) = (c(from)?, c(to)?);
+        // SAFETY: deux chaînes C valides pendant l'appel.
+        if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        // exFAT et certains partages ne connaissent pas cette option.
+        if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) { shelfcraft_core::platform::rename_new(from, to) } else { Err(e) }
+    }
     fn free_space(&self, path: &Path) -> Option<u64> {
         volumes::free(path)
     }

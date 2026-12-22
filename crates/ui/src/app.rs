@@ -10,7 +10,7 @@ use crate::textures::Textures;
 use crate::theme;
 use egui::{Context, Event, Key};
 use shelfcraft_core::*;
-use shelfcraft_engine::{Engine, Loaded, OpenError, Options};
+use shelfcraft_engine::{Engine, Loaded, OpenError, Options, Request};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -145,6 +145,11 @@ pub struct App {
     /// Fenêtre d'import ; elle remplace la bibliothèque tant qu'elle est ouverte.
     pub import: Option<crate::import::ImportView>,
     pub import_phase: Option<shelfcraft_engine::Phase>,
+    /// Fenêtre de rangement, à la place de la bibliothèque elle aussi.
+    pub sort: Option<crate::sort::SortView>,
+    pub sort_phase: Option<shelfcraft_engine::Phase>,
+    /// Règles à simuler quand l'import en cours sera fini.
+    pub after_import: Option<String>,
     /// Montrer les photos de l'import dès la première.
     pub follow_import: bool,
     /// Disque qui vient d'être branché.
@@ -254,6 +259,9 @@ impl App {
             dialogs: Vec::new(),
             import: None,
             import_phase: None,
+            sort: None,
+            sort_phase: None,
+            after_import: None,
             follow_import: false,
             banner: None,
             toast: None,
@@ -457,6 +465,15 @@ impl App {
                 self.open_import(None);
             }
             Cmd::Imports => self.dialogs.push(Dialog::Imports),
+            Cmd::SortFiles => {
+                self.set_full(ctx, false);
+                self.open_sort(None, None);
+            }
+            Cmd::MoveTo => {
+                self.set_full(ctx, false);
+                self.move_to(None);
+            }
+            Cmd::Operations => self.dialogs.push(Dialog::Operations(Default::default())),
             Cmd::Rescan => {
                 self.engine.rescan();
                 self.engine.resume_index();
@@ -479,6 +496,12 @@ impl App {
             Cmd::Agents => self.open_settings(Page::Agents),
             Cmd::About => self.dialogs.push(Dialog::About),
             Cmd::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            // Des fichiers vont bouger : on demande, avec leur nombre.
+            Cmd::Undo if self.engine.undo_moves_files().is_some() => {
+                if let Some(id) = self.engine.undo_moves_files() {
+                    self.ask_undo_sort(id, false);
+                }
+            }
             Cmd::Undo => match self.engine.undo() {
                 Some(l) => self.toast(tf!("Annulé : {action}", action = l)),
                 None => self.toast(tr("Rien à annuler.")),
@@ -691,7 +714,7 @@ impl App {
     // --- Clavier ---------------------------------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &Context) {
-        if !self.dialogs.is_empty() || self.import.is_some() {
+        if !self.dialogs.is_empty() || self.covered() {
             return;
         }
         let typing = ctx.text_edit_focused();
@@ -783,7 +806,7 @@ impl App {
             self.inject.push(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             return ctx.request_repaint();
         }
-        if self.dialogs.is_empty() && self.import.is_none() || cmd == Cmd::Quit {
+        if self.dialogs.is_empty() && !self.covered() || cmd == Cmd::Quit {
             self.run(ctx, cmd);
         }
     }
@@ -913,24 +936,26 @@ impl eframe::App for App {
             self.native = Some(n);
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            if self.engine.importing() && !self.leave {
+            if (self.engine.importing() || self.engine.sorting()) && !self.leave {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 if !self.dialogs.iter().any(|d| matches!(d, Dialog::QuitImport)) {
                     self.dialogs.push(Dialog::QuitImport);
                 }
             } else {
                 self.quitting = true;
+                self.close_sort();
                 let _ = self.settings.save();
                 self.save_layout();
             }
         }
         self.watch_imports(&ctx);
+        self.watch_sorts();
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
         if self.tab.pressed.swap(false, Relaxed) && !self.full {
             self.toggle_panels();
         }
-        self.tab.free.store(self.dialogs.is_empty() && self.import.is_none(), Relaxed);
+        self.tab.free.store(self.dialogs.is_empty() && !self.covered(), Relaxed);
         self.shortcuts(&ctx);
         self.watch_agents();
         self.refresh(&ctx);
@@ -939,6 +964,8 @@ impl eframe::App for App {
             self.full_view(ui);
         } else if self.import.is_some() {
             self.import_screen(ui);
+        } else if self.sort.is_some() {
+            self.sort_screen(ui);
         } else {
             self.top_bar(ui);
             self.show_banner(ui);
@@ -968,8 +995,16 @@ impl App {
     /// Demandes des agents qui ont besoin d'un accord.
     fn watch_agents(&mut self) {
         for r in self.engine.requests() {
-            self.dialogs.push(Dialog::AgentAsk(r));
+            match r {
+                Request::UndoOperation(id) => self.ask_undo_sort(id, true),
+                r => self.dialogs.push(Dialog::AgentAsk(r)),
+            }
         }
+    }
+
+    /// Une fenêtre remplace la bibliothèque : ses raccourcis dorment.
+    fn covered(&self) -> bool {
+        self.import.is_some() || self.sort.is_some()
     }
 
     fn window_title(&self) -> String {

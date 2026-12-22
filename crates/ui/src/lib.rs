@@ -18,6 +18,7 @@ mod mac;
 mod marks;
 mod panels;
 mod settings;
+mod sort;
 mod textures;
 mod theme;
 mod views;

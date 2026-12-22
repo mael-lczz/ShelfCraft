@@ -51,7 +51,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "undo"], "aucun outil ne supprime ni ne déplace une photo");
+    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "list_rule_sets", "save_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "list_operations", "undo_operation", "undo"], "aucun outil ne supprime une photo");
 
     let lib = &call(&mut s, "get_library", json!({})).unwrap()[0];
     assert_eq!(lib["photos"], 4);
@@ -178,6 +178,54 @@ fn par_le_canal_de_l_app() {
     let found = &call(&mut s, "search_photos", json!({"import_id": st["current"]["import_id"]})).unwrap()[0];
     assert_eq!(found["total"], 2);
     assert_eq!(call(&mut s, "read_volume", json!({"path": card})).unwrap()[0]["new_photos"], 1);
+
+    // Rangement : simuler ne touche à rien, appliquer attend l'accord, annuler aussi.
+    let set = json!({"name": "Agent", "rule": [{"if": [{"field": "name", "is": "contains", "value": "Mer"}], "then": {"do": "move", "disk_id": "root", "disk": "/", "folder": format!("{}/{{year}}", dest.display())}}]});
+    call(&mut s, "save_rule_set", json!({"rule_set": set})).unwrap();
+    assert!(call(&mut s, "save_rule_set", json!({"rule_set": set})).is_err(), "le nom est pris");
+    assert_eq!(call(&mut s, "save_rule_set", json!({"rule_set": set, "replaces": "agent"})).unwrap()[0]["previous"]["name"], "Agent");
+    let broken = json!({"name": "x", "rule": [{"if": [{"field": "iso", "is": "min", "value": "beaucoup"}], "then": {"do": "color", "color": "red"}}]});
+    assert!(call(&mut s, "save_rule_set", json!({"rule_set": broken})).is_err());
+    assert_eq!(call(&mut s, "list_rule_sets", json!({})).unwrap()[0]["rule_sets"].as_array().unwrap().len(), 1);
+    assert!(call(&mut s, "simulate_rules", json!({"name": "Agent"})).is_err(), "sur quelles photos ?");
+    while engine.library().visible().any(|p| !p.ready) || engine.progress().is_some() {
+        assert!(t.elapsed() < Duration::from_secs(40));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    engine.save_metadata_now();
+    let sim = call(&mut s, "simulate_rules", json!({"name": "Agent", "import_id": st["current"]["import_id"]})).unwrap()[0].clone();
+    assert_eq!((sim["totals"]["files_to_move"].as_u64(), sim["lines"][0]["status"].as_str()), (Some(4), Some("ready")), "photos et XMP : {sim}");
+    let one = call(&mut s, "simulate_move", json!({"moves": [{"photo_ids": [found["photos"][0]["id"]], "folder": dir.join("Photos/Choix")}]})).unwrap()[0].clone();
+    assert!(call(&mut s, "apply_simulation", json!({"simulation_id": sim["simulation_id"]})).is_err(), "remplacée par la suivante");
+    assert_eq!(call(&mut s, "read_simulation", json!({"simulation_id": one["simulation_id"], "status": "ready"})).unwrap()[0]["lines"].as_array().unwrap().len(), 1);
+    let journal = |s: &mut Server| call(s, "list_operations", json!({})).unwrap()[0].clone();
+    let apply = json!({"simulation_id": one["simulation_id"]});
+    assert_eq!(call(&mut s, "apply_simulation", apply.clone()).unwrap()[0]["status"], "waiting_for_user");
+    assert!(call(&mut s, "apply_simulation", apply.clone()).is_err(), "une demande à la fois");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!dir.join("Photos/Choix").exists(), "rien sans accord");
+    engine.requests();
+    engine.refuse_sort();
+    assert_eq!(journal(&mut s)["current"]["status"], "refused_by_user");
+    call(&mut s, "apply_simulation", apply).unwrap();
+    let Some(shelfcraft_engine::Request::Sort(ok)) = engine.requests().pop() else { panic!("la demande arrive à l'app") };
+    let wait = |s: &mut Server| {
+        while journal(s)["current"]["status"] == "running" {
+            assert!(t.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let op = engine.apply_sort(ok, true).unwrap();
+    wait(&mut s);
+    let j = journal(&mut s);
+    assert_eq!((j["current"]["status"].as_str(), j["history"][0]["by_agent"].as_bool()), (Some("done"), Some(true)), "{j}");
+    assert!(dir.join("Photos/Choix").join(found["photos"][0]["name"].as_str().unwrap()).exists());
+    assert!(call(&mut s, "undo", json!({})).unwrap_err().contains("undo_operation"));
+    call(&mut s, "undo_operation", json!({"operation_id": op})).unwrap();
+    assert!(matches!(engine.requests()[..], [shelfcraft_engine::Request::UndoOperation(id)] if id == op));
+    engine.undo_operation(op, true).unwrap();
+    wait(&mut s);
+    assert!(!dir.join("Photos/Choix").exists() && dest.join("Mer-01.jpg").exists());
 
     engine.save_metadata_now();
     assert_eq!(state(), before, "les photos n'ont pas changé d'un octet");

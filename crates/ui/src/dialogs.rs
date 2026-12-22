@@ -26,6 +26,10 @@ pub enum Dialog {
     Collection(Box<crate::collections::Draft>),
     /// Nom de l'espace de travail à enregistrer.
     SaveSpace(String),
+    /// Ce rangement va être appliqué.
+    Sort(std::sync::Arc<shelfcraft_engine::Sim>),
+    UndoSort(crate::sort::UndoAsk),
+    Operations(crate::sort::Journal),
     /// Un agent demande une action qui a besoin d'un accord.
     AgentAsk(Request),
 }
@@ -42,6 +46,7 @@ impl App {
         let width = match &d {
             Dialog::Settings(_) => max.min(760.0),
             Dialog::Collection(c) if matches!(c.content, shelfcraft_core::Content::Smart(_)) => max.min(640.0),
+            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_)) => max.min(620.0),
             _ => max.min(430.0),
         };
         let mut close = esc;
@@ -68,7 +73,7 @@ impl App {
                         });
                     });
                     ui.add_space(8.0);
-                    ui.label(tr("Une bibliothèque de photos rapide et légère. Tes fichiers restent où ils sont ; ShelfCraft n'écrit que dans son catalogue, son cache et les fichiers XMP."));
+                    ui.label(tr("Une bibliothèque de photos rapide et légère. Tes photos ne sont jamais modifiées, et ne changent de place que si tu le demandes : tout s'annule."));
                     ui.add_space(4.0);
                     faint(ui, tr("Ne contacte jamais Internet."));
                     buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
@@ -220,6 +225,61 @@ impl App {
                         close |= ui.button(tr("Refuser")).clicked();
                     });
                     close |= name.is_none();
+                }
+                Dialog::Sort(sim) => {
+                    ui.heading(tr("Ranger ces photos ?"));
+                    let label = self.sort_summary(ui, sim);
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, &label) || enter {
+                            self.launch_sort(sim.clone(), false);
+                            close = true;
+                        }
+                        close |= ui.button(tr("Annuler")).clicked();
+                    });
+                }
+                Dialog::AgentAsk(Request::Sort(sim)) => {
+                    ui.heading(tr("Un agent IA demande ton accord"));
+                    ui.label(tf!("Il propose ce rangement : « {nom} »", nom = sim.name));
+                    let label = self.sort_summary(ui, sim);
+                    // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
+                    let mut done = None;
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, &label) {
+                            done = Some(true);
+                        }
+                        if ui.button(tr("Refuser")).clicked() || esc {
+                            done = Some(false);
+                        }
+                    });
+                    if done == Some(true) {
+                        self.launch_sort(sim.clone(), true);
+                    }
+                    if done.is_some() {
+                        // Sans effet si le rangement a démarré.
+                        self.engine.refuse_sort();
+                        close = true;
+                    }
+                }
+                // Passe par `UndoSort`.
+                Dialog::AgentAsk(Request::UndoOperation(_)) => close = true,
+                Dialog::UndoSort(u) => close |= self.undo_sort_body(ui, u, enter, esc),
+                Dialog::Operations(j) => {
+                    self.journal_body(ui, j);
+                    buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
+                }
+                Dialog::QuitImport if self.engine.sorting() => {
+                    ui.heading(tr("Un rangement est en cours"));
+                    ui.label(tr("Quitter l'arrête entre deux photos. Ce qui est fait est complet, et le journal des rangements permet de l'annuler plus tard."));
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, tr("Continuer le rangement")) || enter {
+                            close = true;
+                        }
+                        if ui.button(tr("Arrêter et quitter")).clicked() {
+                            self.leave = true;
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                            close = true;
+                        }
+                    });
                 }
                 Dialog::QuitImport => {
                     ui.heading(tr("Un import est en cours"));

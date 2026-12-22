@@ -14,6 +14,9 @@ pub type Kept = (Collection, Vec<PhotoId>);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     DropCollection(CollectionId),
+    /// Appliquer un rangement déjà simulé.
+    Sort(Arc<crate::Sim>),
+    UndoOperation(i64),
 }
 
 /// Groupe d'une photo à l'écran : ses photos dans l'ordre, et s'il est ouvert.

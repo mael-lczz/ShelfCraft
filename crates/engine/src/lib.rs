@@ -9,8 +9,10 @@ mod import;
 mod library;
 mod marks;
 mod organize;
+mod rules;
 mod scan;
 mod sidecar;
+mod sort;
 mod watch;
 mod work;
 
@@ -21,7 +23,9 @@ pub use import::{Ask, Group, ImportState, Phase, Plan, Preview};
 pub use library::Library;
 pub use marks::Change;
 pub use organize::{Pairs, Request};
+pub use rules::{Later, Line, Sim, SortAsk, SortHow, Status, Totals, parse as parse_rules, write as write_rules};
 pub use shelfcraft_catalog::OpenError;
+pub use sort::SortState;
 pub use work::Loaded;
 
 use cache::Cache;
@@ -57,7 +61,8 @@ impl From<&Settings> for Options {
 
 pub(crate) enum ToDb {
     Write(Vec<Write>),
-    Flush(Sender<()>),
+    /// Répond `true` si tout est écrit.
+    Flush(Sender<bool>),
 }
 
 pub(crate) struct ScanAsk {
@@ -101,6 +106,12 @@ pub(crate) struct Inner {
     pub import_stop: AtomicBool,
     /// Demandes des agents qui attendent un accord.
     pub requests: Mutex<Vec<Request>>,
+    pub sorts: Mutex<sort::Sorts>,
+    pub sort_stop: AtomicBool,
+    /// Jeux de règles, relus au démarrage.
+    pub rules: Mutex<rules::Shelf>,
+    /// Essais : le rangement s'arrête net après ce nombre d'étapes, comme une panne.
+    pub fuse: std::sync::atomic::AtomicI64,
     /// Une interface peut demander l'accord de l'utilisateur.
     pub confirm: AtomicBool,
 }
@@ -148,6 +159,31 @@ impl Inner {
         drop(n);
         (self.wake)();
     }
+    /// Écrit et attend que ce soit sur le disque ; `false` : rien n'est garanti.
+    pub fn save_now(&self, w: Vec<Write>) -> bool {
+        let (tx, rx) = channel();
+        let db = lock(&self.db);
+        if !w.is_empty() {
+            let _ = db.send(ToDb::Write(w));
+        }
+        let _ = db.send(ToDb::Flush(tx));
+        drop(db);
+        rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false)
+    }
+    pub fn set_source(&self, id: i64, on: bool) {
+        let mut lib = self.write();
+        let Some(s) = lib.sources.iter_mut().find(|s| s.id == id) else { return };
+        s.active = on;
+        let s = s.clone();
+        lib.refresh_active();
+        drop(lib);
+        self.save(vec![Write::Source(s.clone())]);
+        self.rewatch.fetch_add(1, Ordering::Relaxed);
+        if on {
+            self.ask_scan(&s.volume, &s.path, true);
+        }
+        (self.wake)();
+    }
     pub fn ask_scan(&self, volume: &str, path: &str, deep: bool) {
         let _ = lock(&self.scan).send(ScanAsk { volume: volume.into(), path: path.into(), deep });
     }
@@ -188,6 +224,7 @@ impl Engine {
         let guard = only_one()?;
         let mut db = Db::open(&shelfcraft_catalog::path())?;
         let mut lib = Library::new(db.load()?);
+        let cut: Vec<(Operation, Vec<OpFile>)> = lib.operations.values().filter(|o| o.state == OpState::Running).map(|o| Ok((o.clone(), db.op_files(o.id)?))).collect::<Result<_, OpenError>>()?;
         let mounted = sys.volumes();
         for v in &mounted {
             if let Some(k) = lib.volumes.get_mut(&v.uuid) {
@@ -227,6 +264,10 @@ impl Engine {
             import_stop: AtomicBool::new(false),
             requests: Mutex::default(),
             confirm: AtomicBool::new(false),
+            sorts: Mutex::default(),
+            sort_stop: AtomicBool::new(false),
+            rules: Mutex::new(rules::Shelf::load()),
+            fuse: std::sync::atomic::AtomicI64::new(i64::MAX),
         });
         inner.plug(&mounted, true);
         let mut threads = Vec::new();
@@ -239,6 +280,10 @@ impl Engine {
         spawn(
             "parcours",
             Box::new(move |i| {
+                // Un rangement coupé net se répare avant de regarder les dossiers.
+                for (o, files) in cut {
+                    i.recover(o, files);
+                }
                 while !i.stopped() {
                     if let Ok(a) = scan_rx.recv_timeout(Duration::from_millis(200)) {
                         i.scan(&a.volume, &a.path, a.deep);
@@ -312,7 +357,7 @@ impl Engine {
         };
         drop(lib);
         self.inner.save(vec![Write::Volume(v.uuid, v.name)]);
-        self.set_source(id, true);
+        self.inner.set_source(id, true);
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         lock(&self.inner.history).push(tf!("Ajouter « {dossier} »", dossier = name), agent, Action::Source(id, true));
         Ok(id)
@@ -321,23 +366,8 @@ impl Engine {
     /// Retire un dossier de la bibliothèque ; rien ne change sur le disque.
     pub fn remove_source(&self, id: i64) {
         let name = self.inner.read().sources.iter().find(|s| s.id == id).map(|s| s.path.rsplit('/').next().unwrap_or_default().to_string()).unwrap_or_default();
-        self.set_source(id, false);
+        self.inner.set_source(id, false);
         lock(&self.inner.history).push(tf!("Retirer « {dossier} »", dossier = name), false, Action::Source(id, false));
-    }
-
-    fn set_source(&self, id: i64, on: bool) {
-        let mut lib = self.inner.write();
-        let Some(s) = lib.sources.iter_mut().find(|s| s.id == id) else { return };
-        s.active = on;
-        let s = s.clone();
-        lib.refresh_active();
-        drop(lib);
-        self.inner.save(vec![Write::Source(s.clone())]);
-        self.inner.rewatch.fetch_add(1, Ordering::Relaxed);
-        if on {
-            self.inner.ask_scan(&s.volume, &s.path, true);
-        }
-        (self.inner.wake)();
     }
 
     /// Un dossier suivi a été déplacé : voici son nouvel emplacement.
@@ -384,7 +414,13 @@ impl Engine {
 
     /// Annule la dernière étape et renvoie son nom.
     pub fn undo(&self) -> Option<String> {
-        let s = lock(&self.inner.history).back()?;
+        let mut h = lock(&self.inner.history);
+        // Des fichiers bougeraient : cela se demande à part (`undo_operation`).
+        if h.last().is_some_and(|s| matches!(s.action, Action::Operation(_))) {
+            return None;
+        }
+        let s = h.back()?;
+        drop(h);
         self.apply(&s.action, true);
         Some(s.label)
     }
@@ -396,8 +432,10 @@ impl Engine {
     /// Annule la dernière étape si elle vient d'un agent.
     pub fn undo_agent(&self) -> Result<String, String> {
         let no = tr("Rien à annuler : la dernière modification n'est pas d'un agent.");
-        if !lock(&self.inner.history).last().is_some_and(|s| s.agent) {
-            return Err(no.into());
+        match lock(&self.inner.history).last() {
+            Some(Step { action: Action::Operation(id), agent: true, .. }) => return Err(tf!("La dernière modification est un rangement : annule-la avec undo_operation, operation_id {id}.", id = id)),
+            Some(s) if s.agent => {}
+            _ => return Err(no.into()),
         }
         self.undo().ok_or(no.into())
     }
@@ -433,7 +471,9 @@ impl Engine {
             Action::Collections(list) => self.put_collections(list, back),
             Action::Members(id, photos, add) => self.put_members(*id, photos, *add != back),
             Action::Stacks(list) => self.put_stacks(list, back),
-            Action::Source(id, added) => self.set_source(*id, *added != back),
+            // S'annule avec `undo_operation`, après confirmation.
+            Action::Operation(_) => {}
+            Action::Source(id, added) => self.inner.set_source(*id, *added != back),
             Action::Forget(list) => {
                 let mut lib = self.inner.write();
                 let ids: Vec<PhotoId> = list.iter().map(|p| p.0.id).collect();
@@ -484,6 +524,11 @@ impl Drop for Engine {
     fn drop(&mut self) {
         // La copie en cours est nettoyée ; ce qui est copié reste.
         self.cancel_import();
+        self.cancel_sort();
+        let sort = lock(&self.inner.sorts).thread.take();
+        if let Some(t) = sort {
+            let _ = t.join();
+        }
         let import = lock(&self.inner.imports).thread.take();
         if let Some(t) = import {
             let _ = t.join();
@@ -516,17 +561,19 @@ fn write_loop(i: &Inner, db: &mut Db, rx: &Receiver<ToDb>) {
                 ToDb::Flush(tx) => waiting.push(tx),
             }
         }
+        let mut ok = true;
         if !list.is_empty()
             && let Err(e) = db.write(&list)
         {
             // Une base occupée un instant : une seconde chance, puis un message.
             std::thread::sleep(Duration::from_millis(300));
             if db.write(&list).is_err() {
+                ok = false;
                 i.notice(tf!("Le catalogue n'a pas pu être enregistré : {e}", e = e));
             }
         }
         waiting.into_iter().for_each(|w| {
-            let _ = w.send(());
+            let _ = w.send(ok);
         });
     }
 }

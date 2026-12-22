@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use xxhash_rust::xxh3::Xxh3;
 
 /// Place laissée sur le disque de destination.
-const MARGIN: u64 = 64 << 20;
+pub(crate) const MARGIN: u64 = 64 << 20;
 const CHUNK: usize = 4 << 20;
 /// Les photos copiées entrent dans la bibliothèque par petits paquets.
 const BATCH: Duration = Duration::from_millis(600);
@@ -62,7 +62,7 @@ impl Plan {
 
 /// Noms du dossier, sans extension et en minuscules. Le nom compte à lui seul : un JPEG déjà là ne
 /// doit pas former une fausse paire, donc partager son XMP, avec un RAW qui arrive.
-fn stems(dir: &Path) -> HashSet<String> {
+pub(crate) fn stems(dir: &Path) -> HashSet<String> {
     let mut out = HashSet::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().to_lowercase();
@@ -80,8 +80,8 @@ fn stems(dir: &Path) -> HashSet<String> {
     out
 }
 
-fn bump(stem: &str, taken: &HashSet<String>) -> String {
-    (2u32..).map(|n| format!("{stem}-{n}")).find(|s| !taken.contains(&s.to_lowercase())).unwrap_or_else(|| stem.into())
+pub(crate) fn bump(stem: &str, taken: &HashSet<String>, first: u32) -> String {
+    (first..).map(|n| format!("{stem}-{n}")).find(|s| !taken.contains(&s.to_lowercase())).unwrap_or_else(|| stem.into())
 }
 
 /// Décide de chaque nom avant de copier quoi que ce soit.
@@ -103,14 +103,14 @@ pub fn plan(sys: &dyn Platform, items: &[Item], o: &ImportOptions) -> Result<Pla
     for (k, g) in pairs.iter().enumerate() {
         let lead = g[0];
         let text = |f: fn(&Item) -> Option<&str>| g.iter().find_map(|p| f(p)).unwrap_or_default();
-        let facts = Facts { when: lead.when, camera: text(|p| p.shot.camera.as_deref()), lens: text(|p| p.shot.lens.as_deref()), stem: lead.stem(), counter: o.first.saturating_add(k as u32), project: &o.project, date: o.date };
+        let facts = Facts { when: lead.when, camera: text(|p| p.shot.camera.as_deref()), lens: text(|p| p.shot.lens.as_deref()), stem: lead.stem(), counter: o.first.saturating_add(k as u32), project: &o.project, date: o.date, keywords: &[] };
         let folders = folders.folders(&facts);
         let dir = folders.iter().fold(o.dest.clone(), |d, f| d.join(f));
         // Deux dossiers qui ne diffèrent que par la casse n'en font qu'un sur un Mac.
         let used = taken.entry(PathBuf::from(dir.to_string_lossy().to_lowercase())).or_insert_with(|| stems(&dir));
         let mut stem = rename.as_ref().map_or_else(|| lead.stem().to_string(), |r| r.name(&facts));
         if used.contains(&stem.to_lowercase()) {
-            stem = bump(&stem, used);
+            stem = bump(&stem, used, 2);
             out.clashes += 1;
         }
         used.insert(stem.to_lowercase());
@@ -190,7 +190,7 @@ pub struct Imports {
     pub thread: Option<std::thread::JoinHandle<()>>,
 }
 
-enum Fail {
+pub(crate) enum Fail {
     /// Rien d'autre ne pourra être copié.
     Stop(String),
     /// Ce fichier seulement.
@@ -213,6 +213,64 @@ struct Job<'a> {
     last: Instant,
 }
 
+/// Copie `from` dans `tmp` et vérifie en relisant le disque.
+pub(crate) fn copy_file(sys: &dyn Platform, from: &Path, tmp: &Path, stop: &AtomicBool, step: &mut dyn FnMut(u64)) -> Result<(), Fail> {
+    let read = |e: std::io::Error| Fail::Skip(tf!("Lecture impossible : {e}", e = crate::scan::io_text(&e)));
+    let write = |e: std::io::Error| match e.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Fail::Stop(tr("Le disque de destination est plein. Ce qui est déjà copié est complet.").into()),
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Fail::Stop(tr("Le dossier de destination est en lecture seule.").into()),
+        _ => Fail::Skip(tf!("Écriture impossible : {e}", e = e)),
+    };
+    let mut src = File::open(from).map_err(read)?;
+    let meta = src.metadata().map_err(read)?;
+    let mut out = File::options().write(true).create_new(true).open(tmp).map_err(write)?;
+    sys.uncached(&out);
+    let mut buf = vec![0u8; CHUNK];
+    let mut hash = Xxh3::new();
+    let mut n = 0u64;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Fail::Cancelled);
+        }
+        let k = src.read(&mut buf).map_err(read)?;
+        if k == 0 {
+            break;
+        }
+        hash.update(&buf[..k]);
+        out.write_all(&buf[..k]).map_err(write)?;
+        n += k as u64;
+        step(k as u64);
+    }
+    if n != meta.len() {
+        return Err(Fail::Skip(tr("Fichier incomplet.").into()));
+    }
+    out.sync_all().map_err(write)?;
+    let mut check = Xxh3::new();
+    let mut back = File::open(tmp).map_err(write)?;
+    sys.uncached(&back);
+    loop {
+        let k = back.read(&mut buf).map_err(write)?;
+        if k == 0 {
+            break;
+        }
+        check.update(&buf[..k]);
+    }
+    if check.digest128() != hash.digest128() {
+        return Err(Fail::Skip(tr("La copie ne correspond pas à l'original : le disque ou la carte est peut-être abîmé.").into()));
+    }
+    // Les dates d'origine suivent ; certains disques ne les acceptent pas, ce n'est pas grave.
+    let mut t = std::fs::FileTimes::new();
+    if let Ok(m) = meta.modified() {
+        t = t.set_modified(m);
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(c) = meta.created() {
+        t = std::os::macos::fs::FileTimesExt::set_created(t, c);
+    }
+    let _ = out.set_times(t);
+    Ok(())
+}
+
 impl Inner {
     pub(crate) fn importing_on(&self, mount: &Path) -> bool {
         lock(&self.imports).state.as_ref().is_some_and(|s| s.phase == Phase::Running && (s.volume.mount == mount || s.dest.starts_with(mount)))
@@ -227,62 +285,8 @@ impl Inner {
         self.import_stop.load(Ordering::Relaxed)
     }
 
-    /// Copie `from` dans `tmp` et vérifie en relisant le disque.
     fn copy(&self, from: &Path, tmp: &Path) -> Result<(), Fail> {
-        let read = |e: std::io::Error| Fail::Skip(tf!("Lecture impossible : {e}", e = crate::scan::io_text(&e)));
-        let write = |e: std::io::Error| match e.kind() {
-            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Fail::Stop(tr("Le disque de destination est plein. Ce qui est déjà copié est complet.").into()),
-            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Fail::Stop(tr("Le dossier de destination est en lecture seule.").into()),
-            _ => Fail::Skip(tf!("Écriture impossible : {e}", e = e)),
-        };
-        let mut src = File::open(from).map_err(read)?;
-        let meta = src.metadata().map_err(read)?;
-        let mut out = File::options().write(true).create_new(true).open(tmp).map_err(write)?;
-        self.sys.uncached(&out);
-        let mut buf = vec![0u8; CHUNK];
-        let mut hash = Xxh3::new();
-        let mut n = 0u64;
-        loop {
-            if self.cancelled() {
-                return Err(Fail::Cancelled);
-            }
-            let k = src.read(&mut buf).map_err(read)?;
-            if k == 0 {
-                break;
-            }
-            hash.update(&buf[..k]);
-            out.write_all(&buf[..k]).map_err(write)?;
-            n += k as u64;
-            self.state(|s| s.bytes_done += k as u64);
-        }
-        if n != meta.len() {
-            return Err(Fail::Skip(tr("Fichier incomplet.").into()));
-        }
-        out.sync_all().map_err(write)?;
-        let mut check = Xxh3::new();
-        let mut back = File::open(tmp).map_err(write)?;
-        self.sys.uncached(&back);
-        loop {
-            let k = back.read(&mut buf).map_err(write)?;
-            if k == 0 {
-                break;
-            }
-            check.update(&buf[..k]);
-        }
-        if check.digest128() != hash.digest128() {
-            return Err(Fail::Skip(tr("La copie ne correspond pas à l'original : le disque ou la carte est peut-être abîmé.").into()));
-        }
-        // Les dates d'origine suivent ; certains disques ne les acceptent pas, ce n'est pas grave.
-        let mut t = std::fs::FileTimes::new();
-        if let Ok(m) = meta.modified() {
-            t = t.set_modified(m);
-        }
-        #[cfg(target_os = "macos")]
-        if let Ok(c) = meta.created() {
-            t = std::os::macos::fs::FileTimesExt::set_created(t, c);
-        }
-        let _ = out.set_times(t);
-        Ok(())
+        copy_file(&*self.sys, from, tmp, &self.import_stop, &mut |k| self.state(|s| s.bytes_done += k))
     }
 
     /// Copie un groupe entier, puis lui donne son nom. Renvoie le nom commun final.
@@ -323,7 +327,7 @@ fn name(dir: &Path, g: &Group, temps: &[PathBuf]) -> std::io::Result<String> {
                 Err(e) => {
                     undo(&names[..k]);
                     if e.kind() == ErrorKind::AlreadyExists {
-                        stem = bump(&g.stem, &stems(dir));
+                        stem = bump(&g.stem, &stems(dir), 2);
                         continue 'again;
                     }
                     return Err(e);
@@ -528,6 +532,9 @@ impl Engine {
         let busy = tr("Un import est déjà en cours.");
         if self.importing() {
             return Err(busy.into());
+        }
+        if self.sorting() {
+            return Err(tr("Un rangement est en cours : attends qu'il se termine.").into());
         }
         ask.options.keywords = keywords::tidy(std::mem::take(&mut ask.options.keywords));
         let copy = ask.options.mode == ImportMode::Copy;

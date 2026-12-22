@@ -51,7 +51,13 @@ fn harness(name: &str, photos: usize) -> H {
         img.save(dir.join(sub).join(format!("IMG_{:03}.jpg", k + 1))).unwrap();
     }
     let folders = if photos > 0 { vec![dir.join("Photos")] } else { Vec::new() };
-    open(dir, folders, one)
+    let mut h = open(dir, folders, one);
+    // La photo active est la première lue ; les tests partent de la première affichée.
+    if photos > 0 {
+        h.state_mut().go(0, false);
+        settle(&mut h);
+    }
+    h
 }
 
 #[cfg(target_os = "macos")]
@@ -126,6 +132,16 @@ fn marks(h: &H, id: PhotoId) -> Marks {
 }
 fn active(h: &H) -> PhotoId {
     h.state().active.unwrap()
+}
+
+/// Une copie des vraies photos : les captures posent des notes, donc écrivent des XMP.
+fn borrowed(h: &H, from: &Path) -> PathBuf {
+    let to = h.dir.join("Vraies photos");
+    std::fs::create_dir_all(&to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten().filter(|e| e.path().is_file()) {
+        std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+    }
+    to
 }
 
 /// Contenu et date de chaque photo.
@@ -409,6 +425,24 @@ fn cent_mille_photos() {
     }
     times2.sort_by(f32::total_cmp);
     println!("comparaison : médiane {:.2} ms, pire {:.2} ms", times2[60], times2[119]);
+    // La fenêtre de rangement, toutes les photos dedans.
+    run(&mut h, Cmd::Grid);
+    h.state_mut().open_sort(Some(Scope::All), None);
+    let (t, mut worst, mut table) = (Instant::now(), 0.0f32, Vec::new());
+    while h.query_by_label("Simulation…").is_some() || t.elapsed() < Duration::from_millis(1500) {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        h.step();
+        worst = worst.max(h.state().last_dt * 1000.0);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    for _ in 0..120 {
+        h.event(Event::PointerMoved(pos2(900.0, 400.0)));
+        h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -4000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE });
+        h.step();
+        table.push(h.state().last_dt * 1000.0);
+    }
+    table.sort_by(f32::total_cmp);
+    println!("rangement : pire image pendant la simulation {worst:.1} ms ; tableau : médiane {:.2} ms, pire {:.2} ms", table[60], table[119]);
     assert!(times[297] < 8.0);
 }
 
@@ -416,6 +450,7 @@ fn cent_mille_photos() {
 fn captures() {
     let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
     let mut h = harness("captures", 0);
+    let photos = borrowed(&h, &photos);
     // L'import, avant que ces photos soient dans la bibliothèque.
     let dest = h.dir.join("Photos");
     h.state_mut().settings.import = ImportPrefs { dest: Some(dest), subfolders: true, project: "Vosges".into(), ..Default::default() };
@@ -492,6 +527,7 @@ fn captures() {
 fn captures_organisation() {
     let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
     let mut h = harness("captures3", 0);
+    let photos = borrowed(&h, &photos);
     h.state_mut().add_folders(std::slice::from_ref(&photos));
     settle(&mut h);
     let all = h.state().photos.clone();
@@ -946,4 +982,232 @@ fn panneaux_et_espaces() {
 
 fn open_again(dir: PathBuf, one: MutexGuard<'static, ()>) -> H {
     open(dir, Vec::new(), one)
+}
+
+// --- Rangement -----------------------------------------------------------------------------------------
+
+/// Attend la simulation affichée, ou la fin d'un rangement.
+fn sorted(h: &mut H) {
+    let t = Instant::now();
+    loop {
+        settle(h);
+        if !h.state().engine.sorting() && h.query_by_label("Simulation…").is_none() {
+            return;
+        }
+        assert!(t.elapsed() < Duration::from_secs(30), "simulation trop longue");
+    }
+}
+/// Le bouton le plus au-dessus : celui de la confirmation.
+fn press(h: &mut H, label: &str) {
+    h.get_all_by_label(label).last().unwrap().click();
+    h.run_steps(4);
+}
+fn tree(h: &H) -> Vec<(PathBuf, blake3::Hash, SystemTime)> {
+    let mut v = photos(&h.dir.join("Photos"));
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+#[test]
+fn ranger_par_regles_puis_annuler() {
+    let mut h = harness("ranger", 6);
+    let before = tree(&h);
+    let ctx = h.ctx.clone();
+    run(&mut h, Cmd::SortFiles);
+    sorted(&mut h);
+    // Un premier jeu tout prêt, par année et par mois ; rien ne bouge en regardant.
+    assert_eq!(h.state().sort.as_ref().unwrap().set.rules.len(), 1);
+    assert_eq!(tree(&h), before);
+    press(&mut h, "Appliquer (6 fichiers)");
+    assert_eq!(h.state().dialogs.len(), 1, "une confirmation");
+    assert_eq!(tree(&h), before);
+    press(&mut h, "Annuler");
+    assert!(h.state().dialogs.is_empty() && h.state().sort.is_some());
+    press(&mut h, "Appliquer (6 fichiers)");
+    press(&mut h, "Appliquer (6 fichiers)");
+    sorted(&mut h);
+    assert!(h.state().sort.is_none() && h.state().dialogs.is_empty());
+    let after = tree(&h);
+    let hashes = |t: &[(PathBuf, blake3::Hash, SystemTime)]| t.iter().map(|x| *x.1.as_bytes()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!((after.len(), hashes(&after)), (6, hashes(&before)));
+    assert!(after.iter().all(|x| x.0.strip_prefix(h.dir.join("Photos")).unwrap().components().count() == 3), "{after:#?}");
+    assert!(h.state().photos.len() == 6, "toujours dans la bibliothèque");
+    // ⌘Z demande, avec le nombre de fichiers ; Échap ne fait rien.
+    run(&mut h, Cmd::Undo);
+    h.get_by_label("6 fichiers reviendront à leur place, XMP compris.");
+    key(&mut h, Key::Escape);
+    assert_eq!(tree(&h), after);
+    // Et depuis le journal.
+    run(&mut h, Cmd::Operations);
+    shot(&mut h, "v4-journal");
+    press(&mut h, "Annuler « Rangement par date »");
+    press(&mut h, "Annuler le rangement (6 fichiers)");
+    sorted(&mut h);
+    assert_eq!(tree(&h), before);
+    // Le jeu de règles s'est enregistré tout seul.
+    assert_eq!(h.state().engine.rule_sets().len(), 1);
+    drop(ctx);
+}
+
+#[test]
+fn editeur_de_regles() {
+    let mut h = harness("regles", 4);
+    let ids = h.state().photos.clone();
+    h.state().engine.mark(&ids[..2], &shelfcraft_engine::Change::Rating(4), false);
+    // Les XMP comptent parmi les fichiers.
+    h.state().engine.save_metadata_now();
+    settle(&mut h);
+    run(&mut h, Cmd::SortFiles);
+    sorted(&mut h);
+    press(&mut h, "Ajouter une condition");
+    sorted(&mut h);
+    // « Note au moins 3 » : les deux photos notées, avec leur XMP.
+    h.get_by_label("Appliquer (4 fichiers)");
+    press(&mut h, "Non classées  2");
+    assert_eq!(h.state().sort.as_ref().unwrap().tab, crate::sort::Tab::Unsorted);
+    let v = h.get_by_label("Valeur 1");
+    v.focus();
+    h.run_steps(2);
+    h.get_by_label("Valeur 1").type_text("9");
+    sorted(&mut h);
+    assert!(h.query_by_label("Appliquer (4 fichiers)").is_none());
+    press(&mut h, "Retirer la condition 1");
+    press(&mut h, "Ajouter une règle");
+    sorted(&mut h);
+    assert!(h.state().sort.as_ref().unwrap().set.rules.len() == 2);
+    // La nouvelle règle est incomplète : elle le dit, et rien ne peut être appliqué.
+    let text = h.state().engine.check_rule(&h.state().sort.as_ref().unwrap().set.rules[1]).unwrap();
+    assert!(text.contains("il manque une valeur"), "{text}");
+    key(&mut h, Key::Escape);
+}
+
+#[test]
+fn deplacer_a_la_main_et_accord_des_agents() {
+    let mut h = harness("main", 3);
+    let before = tree(&h);
+    let ids = h.state().photos.clone();
+    h.state_mut().select_only(ids[0]);
+    let to = h.dir.join("Photos/Choix");
+    h.state_mut().move_to(Some(to.clone()));
+    sorted(&mut h);
+    press(&mut h, "Appliquer (1 fichier)");
+    press(&mut h, "Appliquer (1 fichier)");
+    sorted(&mut h);
+    assert_eq!(photos(&to).len(), 1);
+    run(&mut h, Cmd::Undo);
+    press(&mut h, "Annuler le rangement (1 fichier)");
+    sorted(&mut h);
+    assert_eq!(tree(&h), before);
+    assert!(!to.exists());
+    // Un agent propose : Entrée ne suffit pas, Refuser est transmis.
+    let e = h.state().engine.clone();
+    let ask = shelfcraft_engine::SortAsk { name: "Agent".into(), photos: ids.clone(), how: shelfcraft_engine::SortHow::Folders(vec![(ids, to.clone())], Default::default()) };
+    let sim = Arc::new(e.simulate(&ask).unwrap());
+    e.ask_sort(sim.clone()).unwrap();
+    h.run_steps(4);
+    shot(&mut h, "v4-agent");
+    key(&mut h, Key::Enter);
+    assert!(h.state().dialogs.len() == 1 && !to.exists());
+    press(&mut h, "Refuser");
+    assert_eq!(e.sort_state().unwrap().phase, shelfcraft_engine::Phase::Refused);
+    e.ask_sort(sim).unwrap();
+    h.run_steps(4);
+    press(&mut h, "Appliquer (3 fichiers)");
+    sorted(&mut h);
+    assert_eq!(photos(&to).len(), 3);
+    assert!(e.operations()[0].agent);
+    let id = e.operations()[0].id;
+    e.ask_undo_operation(id).unwrap();
+    h.run_steps(4);
+    key(&mut h, Key::Enter);
+    assert_eq!(photos(&to).len(), 3, "Entrée ne suffit pas");
+    press(&mut h, "Annuler le rangement (3 fichiers)");
+    sorted(&mut h);
+    assert_eq!(tree(&h), before);
+}
+
+#[test]
+fn simuler_apres_un_import() {
+    let mut h = harness("apres", 2);
+    let from = h.dir.join("Carte");
+    std::fs::create_dir_all(&from).unwrap();
+    for k in 0..3u8 {
+        image::RgbImage::from_pixel(200, 100, image::Rgb([k * 60, 9, 200])).save(from.join(format!("C{k}.jpg"))).unwrap();
+    }
+    let place = rules::Place { disk: "Absent".into(), folder: "x".into(), ..Default::default() };
+    let set = RuleSet { name: "Projet".into(), rules: vec![rules::Rule { enabled: true, act: rules::Act::Move(place), ..Default::default() }], ..Default::default() };
+    h.state().engine.save_rule_set(None, set).unwrap();
+    h.state_mut().settings.import.dest = Some(h.dir.join("Photos"));
+    h.state_mut().settings.import.rules = "Projet".into();
+    h.state_mut().open_import(Some(&from));
+    h.state_mut().import.as_mut().unwrap().mode = ImportMode::Copy;
+    let t = Instant::now();
+    while h.state().import.is_some() {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        settle(&mut h);
+        if h.query_by_label("Importer 3 photos").is_some() {
+            press(&mut h, "Importer 3 photos");
+        }
+    }
+    let t = Instant::now();
+    while h.state().sort.is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        settle(&mut h);
+    }
+    sorted(&mut h);
+    // Les trois photos de l'import, et une règle qui attend son disque sans erreur.
+    h.get_by_label("En attente d'un disque  3");
+    assert!(h.state().engine.operations().is_empty() && h.state().dialogs.is_empty());
+}
+
+#[test]
+fn captures_rangement() {
+    let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
+    let mut h = harness("captures4", 0);
+    let photos = borrowed(&h, &photos);
+    h.state_mut().add_folders(std::slice::from_ref(&photos));
+    settle(&mut h);
+    let e = h.state().engine.clone();
+    let all = h.state().photos.clone();
+    e.mark(&all[..3], &shelfcraft_engine::Change::Rating(5), false);
+    let (disk, id) = e.library().volumes.iter().next().map(|(k, v)| (v.0.clone(), k.clone())).unwrap();
+    let to = |f: &str| rules::Place { disk: disk.clone(), disk_id: id.clone(), folder: f.into() };
+    let cond = |field, is, value: &str| rules::Condition { field, is, value: value.into(), to: String::new() };
+    use rules::{Act, Rule, Subject, Test};
+    let set = RuleSet {
+        name: "Rangement annuel".into(),
+        rules: vec![
+            Rule { enabled: true, name: "Les meilleures".into(), conditions: vec![cond(Subject::Rating, Test::Min, "4"), cond(Subject::Orientation, Test::Is, "landscape")], act: Act::Move(to("Users/Shared/Photos/Choix/{année}")), ..Default::default() },
+            Rule { enabled: true, conditions: vec![cond(Subject::Iso, Test::Min, "1600")], act: Act::Copy(rules::Place { disk: "SSD Archives".into(), folder: "Nuit/{année}-{mois}".into(), ..Default::default() }), ..Default::default() },
+            Rule { enabled: true, conditions: vec![cond(Subject::Name, Test::Contains, "1")], act: Act::Move(to("Users/Shared/Photos/{année}/{boîtier}")), ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    e.save_rule_set(None, set).unwrap();
+    settle(&mut h);
+    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        h.state_mut().settings.theme = theme;
+        let ctx = h.ctx.clone();
+        crate::theme::choose(&ctx, theme);
+        // Simulation seulement : ces photos sont celles de l'utilisateur.
+        h.state_mut().open_sort(Some(Scope::All), None);
+        for _ in 0..6 {
+            settle(&mut h);
+        }
+        let first = if lang == "fr" { "Règle 1 : Les meilleures" } else { "Rule 1: Les meilleures" };
+        h.get_by_label(first).click();
+        settle(&mut h);
+        shot(&mut h, &format!("v4-rangement{tag}"));
+        h.state_mut().sort.as_mut().unwrap().tab = crate::sort::Tab::Unsorted;
+        settle(&mut h);
+        shot(&mut h, &format!("v4-non-classees{tag}"));
+        let sim = h.state().engine.simulate(&shelfcraft_engine::SortAsk { name: "Rangement annuel".into(), photos: all.clone(), how: shelfcraft_engine::SortHow::Rules(h.state().sort.as_ref().unwrap().set.clone()) }).unwrap();
+        h.state_mut().dialogs.push(crate::dialogs::Dialog::Sort(Arc::new(sim)));
+        h.run_steps(4);
+        shot(&mut h, &format!("v4-confirmation{tag}"));
+        key(&mut h, Key::Escape);
+        h.state_mut().close_sort();
+    }
+    i18n::set_ui(Lang::FR);
 }

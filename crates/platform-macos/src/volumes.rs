@@ -57,3 +57,12 @@ pub fn free(path: &Path) -> Option<u64> {
         n(useful).into_iter().chain(n(plain)).max()
     })
 }
+
+/// Corbeille de macOS, celle du disque où se trouve le fichier.
+pub fn trash(path: &Path) -> Result<(), String> {
+    objc2::rc::autoreleasepool(|_| {
+        let s = path.to_str().ok_or_else(|| path.display().to_string())?;
+        let url = NSURL::fileURLWithPath(&NSString::from_str(s));
+        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
+    })
+}

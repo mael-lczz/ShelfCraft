@@ -76,6 +76,8 @@ pub struct Settings {
     /// Choix par volume (UUID).
     pub volumes: BTreeMap<String, VolumeRule>,
     pub import: ImportPrefs,
+    /// Dernier jeu de règles ouvert.
+    pub last_rules: String,
 }
 
 impl Default for Settings {
@@ -101,6 +103,7 @@ impl Default for Settings {
             offer: Offer::default(),
             volumes: BTreeMap::new(),
             import: ImportPrefs::default(),
+            last_rules: String::new(),
         }
     }
 }

@@ -19,6 +19,8 @@ pub enum Action {
     /// Photos ajoutées à un album (`true`) ou retirées.
     Members(CollectionId, Vec<PhotoId>, bool),
     Stacks(Vec<(StackId, Option<Stack>, Option<Stack>)>),
+    /// Rangement de fichiers, annulé à part.
+    Operation(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +60,14 @@ impl History {
         self.done += 1;
         self.rev += 1;
         Some(s)
+    }
+    /// Un rangement annulé quitte l'historique ; il reste dans le journal.
+    pub fn drop_operation(&mut self, id: i64) {
+        if let Some(k) = self.steps.iter().position(|s| matches!(s.action, Action::Operation(o) if o == id)) {
+            self.steps.remove(k);
+            self.done -= (k < self.done) as usize;
+            self.rev += 1;
+        }
     }
     pub fn last(&self) -> Option<&Step> {
         self.steps.get(self.done.checked_sub(1)?)

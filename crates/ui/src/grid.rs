@@ -298,7 +298,7 @@ impl App {
         let mut list = vec![i(Cmd::Flag(Flag::Pick)), i(Cmd::Flag(Flag::Reject)), i(Cmd::Flag(Flag::None)), Entry::Sep];
         list.push(Entry::Sub(tr("Note").into(), (0..=5).rev().map(|n| i(Cmd::Rating(n))).collect()));
         list.push(Entry::Sub(tr("Couleur").into(), Label::ALL.into_iter().map(Some).chain([None]).map(|l| i(Cmd::Label(l))).collect()));
-        list.extend([Entry::Sep, i(Cmd::RotateLeft), i(Cmd::RotateRight), Entry::Sep, i(Cmd::Keywords), i(Cmd::Quick), Entry::Sep]);
+        list.extend([Entry::Sep, i(Cmd::RotateLeft), i(Cmd::RotateRight), Entry::Sep, i(Cmd::Keywords), i(Cmd::Quick), Entry::Sep, i(Cmd::MoveTo), i(Cmd::SortFiles), Entry::Sep]);
         list.push(Entry::Sub(tr("Pile").into(), vec![i(Cmd::Stack), i(Cmd::Unstack), i(Cmd::StackToggle), i(Cmd::StackCover)]));
         list.push(i(if self.selected.len() > 1 { Cmd::Survey } else { Cmd::Compare }));
         list.push(i(if self.mode == Mode::Grid { Cmd::Loupe } else { Cmd::Grid }));

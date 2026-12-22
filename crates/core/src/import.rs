@@ -49,6 +49,8 @@ pub struct VolumeRule {
 pub struct NamedTemplate {
     pub name: String,
     pub text: String,
+    /// Jeu de règles proposé après l'import ; vide : aucun.
+    pub rules: String,
 }
 
 /// Derniers choix de la fenêtre d'import. Le renommage n'en fait pas partie : il se coche à chaque fois.
@@ -62,11 +64,13 @@ pub struct ImportPrefs {
     pub date: DateStyle,
     pub project: String,
     pub templates: Vec<NamedTemplate>,
+    /// Jeu de règles à simuler à la fin de l'import ; vide : aucun.
+    pub rules: String,
 }
 
 impl Default for ImportPrefs {
     fn default() -> Self {
-        ImportPrefs { dest: None, subfolders: true, folders: "{année}/{année}-{mois}-{jour}".into(), rename: "{date}_{compteur}".into(), date: DateStyle::default(), project: String::new(), templates: Vec::new() }
+        ImportPrefs { dest: None, subfolders: true, folders: "{année}/{année}-{mois}-{jour}".into(), rename: "{date}_{compteur}".into(), date: DateStyle::default(), project: String::new(), templates: Vec::new(), rules: String::new() }
     }
 }
 

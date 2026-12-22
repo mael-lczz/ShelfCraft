@@ -85,6 +85,8 @@ pub struct Facts<'a> {
     pub counter: u32,
     pub project: &'a str,
     pub date: DateStyle,
+    /// Pour `{mot-clé:Client}` : ce qui suit « Client » dans « Client|Dupont ».
+    pub keywords: &'a [String],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +94,24 @@ enum Part {
     Text(String),
     /// Variable et, pour le compteur, nombre de chiffres.
     Var(Var, usize),
+    /// `{mot-clé:Client}`.
+    Keyword(String),
+}
+
+fn keyword_name() -> &'static str {
+    if i18n::ui() == i18n::Lang::FR { "mot-clé" } else { "keyword" }
+}
+
+/// Le niveau juste sous `parent`.
+fn below<'a>(list: &'a [String], parent: &str) -> &'a str {
+    let want: Vec<String> = parent.split('|').map(fold).collect();
+    list.iter()
+        .find_map(|k| {
+            let levels: Vec<&str> = k.split('|').collect();
+            let at = levels.windows(want.len()).position(|w| w.iter().zip(&want).all(|(a, b)| fold(a) == *b))?;
+            levels.get(at + want.len()).copied()
+        })
+        .unwrap_or_default()
 }
 
 /// Le même modèle, avec les variables dans la langue de l'interface.
@@ -102,6 +122,7 @@ pub fn localize(s: &str) -> String {
             Part::Text(t) => t.clone(),
             Part::Var(Var::Counter, n) if *n != DIGITS => format!("{{{}:{n}}}", Var::Counter.name()),
             Part::Var(v, _) => format!("{{{}}}", v.name()),
+            Part::Keyword(k) => format!("{{{}:{k}}}", keyword_name()),
         })
         .collect()
 }
@@ -128,6 +149,12 @@ impl Template {
             let b = tail.find('}').ok_or(tr("Une accolade { n'est pas fermée."))?;
             let (name, digits) = tail[..b].split_once(':').map_or((&tail[..b], None), |(n, d)| (n, Some(d)));
             let unknown = || tf!("Variable inconnue : {nom}", nom = format!("{{{}}}", &tail[..b]));
+            if matches!(fold(name.trim()).as_str(), "mot-cle" | "keyword") {
+                let k = digits.map(crate::keywords::clean).filter(|k| !k.is_empty()).ok_or_else(|| tf!("Précise le mot-clé : {exemple}", exemple = format!("{{{}:Client}}", keyword_name())))?;
+                parts.push(Part::Keyword(k));
+                rest = &tail[b + 1..];
+                continue;
+            }
             let v = Var::find(name).ok_or_else(unknown)?;
             let digits = match digits {
                 None => DIGITS,
@@ -147,6 +174,31 @@ impl Template {
         self.0.iter().any(|p| matches!(p, Part::Var(x, _) if *x == v))
     }
 
+    /// Première variable sans valeur pour cette photo, telle qu'elle s'écrit.
+    pub fn missing(&self, f: &Facts) -> Option<String> {
+        self.0.iter().find_map(|p| match p {
+            Part::Var(Var::Camera, _) if f.camera.trim().is_empty() => Some(format!("{{{}}}", Var::Camera.name())),
+            Part::Var(Var::Lens, _) if f.lens.trim().is_empty() => Some(format!("{{{}}}", Var::Lens.name())),
+            Part::Keyword(k) if below(f.keywords, k).is_empty() => Some(format!("{{{}:{k}}}", keyword_name())),
+            _ => None,
+        })
+    }
+
+    /// Une variable qui n'a de sens que pour un import.
+    pub fn not_for_rules(&self) -> Option<Var> {
+        [Var::Counter, Var::Project].into_iter().find(|v| self.uses(*v))
+    }
+
+    /// Début du modèle, avant la première variable : un dossier toujours le même.
+    pub fn fixed(&self) -> String {
+        match self.0.as_slice() {
+            [] => String::new(),
+            [Part::Text(t)] => t.trim_matches('/').into(),
+            [Part::Text(t), ..] => t.rsplit_once('/').map_or("", |s| s.0).trim_matches('/').into(),
+            _ => String::new(),
+        }
+    }
+
     /// Texte rempli. Les « / » du modèle restent ; ceux des valeurs disparaissent.
     fn fill(&self, f: &Facts) -> String {
         const SEPS: [char; 4] = ['-', '_', ' ', '.'];
@@ -157,6 +209,7 @@ impl Template {
             let v = match p {
                 Part::Text(t) if hole && (out.is_empty() || out.ends_with(SEPS) || out.ends_with('/')) => t.trim_start_matches(SEPS).to_string(),
                 Part::Text(t) => t.clone(),
+                Part::Keyword(k) => safe(below(f.keywords, k)),
                 Part::Var(v, digits) => {
                     let (y, m, d) = date::civil(f.when);
                     let t = f.when.rem_euclid(86_400);
@@ -215,7 +268,7 @@ mod tests {
     use super::*;
 
     fn facts() -> Facts<'static> {
-        Facts { when: date::parse("2026-12-13T09:05:07").unwrap(), camera: "DC-S5M2", lens: "LUMIX S 20-60/F3.5", stem: "P1000042", counter: 7, project: "Été : mer", date: DateStyle::Dashes }
+        Facts { when: date::parse("2026-12-13T09:05:07").unwrap(), camera: "DC-S5M2", lens: "LUMIX S 20-60/F3.5", stem: "P1000042", counter: 7, project: "Été : mer", date: DateStyle::Dashes, keywords: &[] }
     }
     fn name(t: &str) -> String {
         Template::parse(t).unwrap().name(&facts())

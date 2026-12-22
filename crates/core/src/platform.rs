@@ -39,6 +39,14 @@ pub trait Platform: Send + Sync {
     fn eject(&self, _mount: &Path) -> Result<(), String> {
         Err(crate::tr("Ce système ne permet pas d'éjecter un disque depuis ShelfCraft.").into())
     }
+    /// Met un fichier à la Corbeille. Jamais de suppression définitive.
+    fn trash(&self, _path: &Path) -> Result<(), String> {
+        Err(crate::tr("Ce système n'a pas de Corbeille accessible.").into())
+    }
+    /// Renomme ou déplace sur le même disque, sans jamais remplacer un fichier.
+    fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        rename_new(from, to)
+    }
     /// Place libre sur le disque qui contient `path`.
     fn free_space(&self, _path: &Path) -> Option<u64> {
         None
@@ -74,6 +82,14 @@ impl Platform for Neutral {
     fn decode_heic(&self, _path: &Path, _max: u32) -> Result<Pixels, String> {
         Err(crate::tr("Le format HEIC n'est pas pris en charge sur ce système.").into())
     }
+}
+
+/// Réserve le nom avec un fichier vide, que l'on ne peut créer que s'il n'existe pas, puis le
+/// remplace : rien d'autre n'est écrasé.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::symlink_metadata(from)?;
+    std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::fs::rename(from, to).inspect_err(|_| drop(std::fs::remove_file(to)))
 }
 
 /// Volume qui contient `path` : le point de montage le plus long.

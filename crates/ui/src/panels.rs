@@ -180,6 +180,14 @@ impl App {
     }
 
     fn progress(&mut self, ui: &mut Ui) {
+        if let Some(s) = self.engine.sort_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {
+            if self.icon_button(ui, "x", 11.0, false, tr("Arrêter le rangement")).clicked() {
+                self.engine.cancel_sort();
+            }
+            crate::import::progress_bar(ui, s.done as f32 / s.total.max(1) as f32, tr("Rangement"));
+            faint(ui, &if s.undo { tf!("Annulation : {n} sur {total}", n = s.done, total = s.total) } else { tf!("Rangement : {n} sur {total}", n = s.done, total = s.total) });
+            return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if let Some(s) = self.engine.import_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {
             if self.icon_button(ui, "x", 11.0, false, tr("Arrêter l'import")).clicked() {
                 self.engine.cancel_import();
@@ -389,6 +397,12 @@ impl App {
                 self.engine.platform().reveal(&p);
             }
             ui.close();
+        }
+        if let Some(id) = f.id
+            && ui.button(tr("Ranger ces photos par règles…")).clicked()
+        {
+            ui.close();
+            self.open_sort(Some(Scope::Folder(id)), None);
         }
         if let Some(id) = f.id
             && ui.button(tr("Localiser le dossier…")).clicked()

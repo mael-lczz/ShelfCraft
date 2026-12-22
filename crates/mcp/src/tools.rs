@@ -1,6 +1,6 @@
-//! Les outils : définitions et exécution sur le moteur. Aucun ne supprime, ne déplace ni ne renomme
-//! un fichier existant ; un import, qui copie, et la suppression d'une collection attendent l'accord
-//! de l'utilisateur dans l'app.
+//! Les outils : définitions et exécution sur le moteur. Aucun ne supprime une photo. Un rangement,
+//! son annulation, un import et la suppression d'une collection attendent l'accord de l'utilisateur
+//! dans l'app.
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -131,6 +131,35 @@ pub fn definitions() -> Value {
             "include_known": {"type": "boolean", "description": tr("Reprendre aussi les photos déjà importées.")},
         }), &[]),
         tool("import_status", tr("Suivre un import"), true, tr("Import en cours ou dernier import, et historique."), json!({}), &[]),
+        tool("list_rule_sets", tr("Voir les règles de rangement"), true, tr("Jeux de règles « si… alors… » enregistrés."), json!({}), &[]),
+        tool("save_rule_set", tr("Enregistrer un jeu de règles"), false, tr("Crée un jeu de règles, ou en remplace un. Enregistrer ne range rien. La réponse contient l'ancienne version."), json!({
+            "rule_set": crate::sort::schema(),
+            "replaces": s(tr("Nom du jeu à remplacer (list_rule_sets). Absent : un nouveau.")),
+        }), &["rule_set"]),
+        tool("simulate_rules", tr("Simuler un rangement"), true, tr("Montre où irait chaque photo selon un jeu de règles, sans rien toucher : conflits, disques absents, photos non classées. Un RAW, son JPEG et leurs XMP vont ensemble."), json!({
+            "name": s(tr("Jeu de règles enregistré.")),
+            "rule_set": crate::sort::schema(),
+            "photo_ids": ids,
+            "folder_id": int(tr("Dossier, sous-dossiers compris (id de get_library).")),
+            "collection_id": int(tr("Photos de cette collection (id de list_collections).")),
+            "import_id": int(tr("Photos de cet import (id de import_status).")),
+        }), &[]),
+        tool("simulate_move", tr("Simuler un déplacement"), true, tr("Pour ranger toi-même, après avoir vu les photos avec view_photos : quelles photos iraient dans quels dossiers. Rien n'est touché ; apply_simulation propose ensuite le déplacement à l'utilisateur."), json!({
+            "moves": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["photo_ids", "folder"], "properties": {
+                "photo_ids": ids,
+                "folder": s(tr("Dossier d'arrivée, chemin complet ; il est créé s'il n'existe pas.")),
+            }}},
+            "clash": {"type": "string", "enum": ["number", "stop"], "description": tr("Nom déjà pris : number ajoute -1, -2 ; stop laisse la photo où elle est. Rien n'est jamais remplacé.")},
+        }), &["moves"]),
+        tool("read_simulation", tr("Lire une simulation"), true, tr("Lignes de la dernière simulation, par page et par état."), json!({
+            "simulation_id": int(tr("Numéro donné par simulate_rules ou simulate_move.")),
+            "status": {"type": "string", "enum": ["ready", "ready_numbered", "already_there", "waiting_for_disk", "conflict", "unsorted"]},
+            "offset": int(tr("Photos à sauter, pour lire la suite.")),
+            "limit": int(tr("Photos à renvoyer, 100 si absent, 500 au plus.")),
+        }), &["simulation_id"]),
+        tool("apply_simulation", tr("Proposer un rangement"), false, tr("Propose d'appliquer la dernière simulation. L'utilisateur voit le nombre de fichiers et accepte ou refuse dans l'app ; tout peut être annulé."), json!({"simulation_id": int(tr("Numéro donné par simulate_rules ou simulate_move."))}), &["simulation_id"]),
+        tool("list_operations", tr("Journal des rangements"), true, tr("Rangement en cours ou dernier rangement, réponse de l'utilisateur, et journal."), json!({}), &[]),
+        tool("undo_operation", tr("Annuler un rangement"), false, tr("Demande à l'utilisateur de remettre à leur place les photos d'un rangement, même ancien."), json!({"operation_id": int(tr("Rangement (id de list_operations)."))}), &["operation_id"]),
         tool("undo", tr("Annuler"), false, tr("Annule la dernière modification si elle vient d'un agent."), json!({}), &[]),
     ])
 }
@@ -302,6 +331,14 @@ pub fn call(e: &Engine, name: &str, args: &Value) -> Res<Reply> {
         "read_volume" => crate::import::contents(e, parse(args)?),
         "import_photos" => crate::import::import(e, parse(args)?),
         "import_status" => crate::import::status(e),
+        "list_rule_sets" => crate::sort::sets(e),
+        "save_rule_set" => crate::sort::save(e, parse(args)?),
+        "simulate_rules" => crate::sort::simulate(e, parse(args)?),
+        "simulate_move" => crate::sort::moves(e, parse(args)?),
+        "read_simulation" => crate::sort::read(e, parse(args)?),
+        "apply_simulation" => crate::sort::apply(e, parse(args)?),
+        "list_operations" => crate::sort::operations(e),
+        "undo_operation" => crate::sort::undo(e, parse(args)?),
         "undo" => Ok(vec![Content::Json(json!({"undone": e.undo_agent()?}))]),
         _ => Err(tf!("Outil inconnu : {nom}", nom = name)),
     }

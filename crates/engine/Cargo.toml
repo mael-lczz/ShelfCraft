@@ -13,6 +13,7 @@ shelfcraft-media.workspace = true
 shelfcraft-catalog.workspace = true
 notify.workspace = true
 serde_json.workspace = true
+toml_edit.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]

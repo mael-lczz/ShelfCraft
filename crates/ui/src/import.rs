@@ -201,7 +201,9 @@ impl App {
         let Some(b) = &v.browse else { return };
         let ids = if v.mode == ImportMode::Index { HashSet::new() } else { v.chosen() };
         let ask = Ask::new(b, &ids, v.options(&self.settings.import), false);
+        let rules = self.settings.import.rules.clone();
         self.launch_import(ask);
+        self.after_import = (!rules.is_empty() && self.engine.importing()).then_some(rules);
     }
 
     /// Lance un import, puis montre ses photos dès qu'elles arrivent.
@@ -246,6 +248,11 @@ impl App {
             self.follow_import = false;
             self.import_phase = Some(s.phase);
             let n = tn!(s.done, "{n} photo importée", "{n} photos importées");
+            // Seulement une simulation : rien ne bouge sans un clic.
+            if let Some(rules) = self.after_import.take().filter(|r| s.done > 0 && s.phase == Phase::Done && self.engine.rule_set(r).is_some()) {
+                self.set_full(ctx, false);
+                self.open_sort(Some(Scope::Import(s.id)), Some(&rules));
+            }
             if s.message.is_none() && s.errors.is_empty() {
                 let card = s.mode == ImportMode::Copy && s.volume.removable && s.phase == Phase::Done;
                 return self.toast(match (s.done, card) {
@@ -521,6 +528,26 @@ impl App {
                     examples(ui, p);
                 });
             }
+        }
+        let sets = self.engine.rule_sets();
+        if !sets.is_empty() {
+            divider(ui);
+            section(ui, tr("Après l'import"));
+            let now = self.settings.import.rules.clone();
+            let known = sets.iter().any(|s| s.name == now);
+            let none = tr("Ne pas ranger");
+            let r = egui::ComboBox::from_id_salt("import-rules").width(230.0).selected_text(if known { now.as_str() } else { none }).show_ui(ui, |ui| {
+                let i = &mut self.settings.import.rules;
+                ui.selectable_value(i, String::new(), none);
+                for s in &sets {
+                    ui.selectable_value(i, s.name.clone(), &s.name);
+                }
+            });
+            r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("Après l'import")));
+            if self.settings.import.rules != now {
+                self.keep_settings();
+            }
+            faint(ui, tr("Ces règles seront simulées à la fin. Rien ne bouge sans ton accord."));
         }
         divider(ui);
         section(ui, tr("Mots-clés"));
@@ -868,7 +895,7 @@ fn saved_templates(ui: &mut Ui, v: &mut ImportView, i: &mut ImportPrefs) -> bool
                 let name = name.trim().to_string();
                 match which.and_then(|k| i.templates.get_mut(k)) {
                     Some(t) => t.name = name,
-                    None => i.templates.push(NamedTemplate { name, text: i.rename.clone() }),
+                    None => i.templates.push(NamedTemplate { name, text: i.rename.clone(), rules: i.rules.clone() }),
                 }
                 (open, keep) = (false, true);
             }
@@ -891,12 +918,13 @@ fn saved_templates(ui: &mut Ui, v: &mut ImportView, i: &mut ImportPrefs) -> bool
             egui::ComboBox::from_id_salt("templates").width(110.0).selected_text(shown).show_ui(ui, |ui| {
                 for t in &i.templates {
                     if ui.selectable_label(t.text == i.rename, &t.name).clicked() {
-                        pick = Some(t.text.clone());
+                        pick = Some((t.text.clone(), t.rules.clone()));
                     }
                 }
             });
-            if let Some(t) = pick {
+            if let Some((t, rules)) = pick {
                 i.rename = t;
+                i.rules = rules;
             }
         }
         match now {

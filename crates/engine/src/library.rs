@@ -31,6 +31,8 @@ pub struct Library {
     pub stacks: BTreeMap<StackId, Stack>,
     pub(crate) stacked: HashMap<PhotoId, StackId>,
     pub(crate) last_stack: StackId,
+    /// Journal des rangements.
+    pub operations: BTreeMap<i64, Operation>,
     /// Paires RAW + JPEG ouvertes, par leur première photo.
     pub(crate) open_pairs: HashSet<PhotoId>,
     pub(crate) pairs: Mutex<(u64, Arc<crate::organize::Pairs>)>,
@@ -77,6 +79,7 @@ impl Library {
                 s.stacks.insert(k.id, Stack { photos, ..k });
             }
         }
+        s.operations = l.operations.into_iter().map(|o| (o.id, o)).collect();
         s.refresh_active();
         s
     }

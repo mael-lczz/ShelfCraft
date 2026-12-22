@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Version du format. Chaque ajout : une étape dans `MIGRATIONS`.
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
-const MIGRATIONS: [&str; 3] = ["
+const MIGRATIONS: [&str; 4] = ["
 CREATE TABLE volumes(uuid TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE sources(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, active INTEGER NOT NULL);
 CREATE TABLE folders(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, UNIQUE(volume, path));
@@ -33,6 +33,12 @@ CREATE TABLE collection_photos(collection INTEGER NOT NULL, photo INTEGER NOT NU
 CREATE INDEX collection_photos_photo ON collection_photos(photo);
 CREATE TABLE stacks(id INTEGER PRIMARY KEY, open INTEGER NOT NULL);
 CREATE TABLE stack_photos(photo INTEGER PRIMARY KEY, stack INTEGER NOT NULL, place INTEGER NOT NULL);
+", "
+CREATE TABLE operations(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, name TEXT NOT NULL, agent INTEGER NOT NULL, state INTEGER NOT NULL,
+  undoes INTEGER, photos INTEGER NOT NULL, done INTEGER NOT NULL, extra TEXT NOT NULL);
+CREATE TABLE operation_files(op INTEGER NOT NULL, n INTEGER NOT NULL, grp INTEGER NOT NULL, photo INTEGER, copy INTEGER NOT NULL,
+  from_volume TEXT NOT NULL, from_path TEXT NOT NULL, to_volume TEXT NOT NULL, to_path TEXT NOT NULL,
+  size INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(op, n)) WITHOUT ROWID;
 "];
 
 #[derive(Debug)]
@@ -73,6 +79,7 @@ pub struct Loaded {
     pub collections: Vec<Collection>,
     pub members: Vec<(CollectionId, PhotoId)>,
     pub stacks: Vec<Stack>,
+    pub operations: Vec<Operation>,
 }
 
 pub type Imported = (i64, Option<PhotoId>, u64);
@@ -93,6 +100,8 @@ pub enum Write {
     Members(CollectionId, Vec<PhotoId>, Vec<PhotoId>),
     /// Remplace la pile ; sans photo, elle disparaît.
     Stack(Stack),
+    Operation(Box<Operation>),
+    OpFiles(Vec<OpFile>),
 }
 
 pub struct Db {
@@ -233,17 +242,63 @@ impl Db {
             }
         }
         out.stacks = list.into_iter().map(|(id, open, photos)| Stack { id, open, photos: photos.into() }).collect();
+        let mut q = self.c.prepare("SELECT id, at, name, agent, state, undoes, photos, done, extra FROM operations ORDER BY id")?;
+        for r in q.query_map([], |r| {
+            Ok(Operation {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                name: r.get(2)?,
+                agent: r.get(3)?,
+                state: OpState::from_code(r.get(4)?),
+                undoes: r.get(5)?,
+                photos: r.get::<_, i64>(6)? as usize,
+                done: r.get::<_, i64>(7)? as usize,
+                extra: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
+            })
+        })? {
+            out.operations.push(r?);
+        }
         Ok(out)
     }
 
-    /// Écrit tout ou rien.
-    pub fn write(&mut self, list: &[Write]) -> rusqlite::Result<()> {
-        let t = self.c.transaction()?;
-        for w in list {
-            one(&t, w)?;
-        }
-        t.commit()
+    /// Fichiers d'une opération, dans l'ordre.
+    pub fn op_files(&self, op: i64) -> rusqlite::Result<Vec<OpFile>> {
+        let mut q = self.c.prepare("SELECT n, grp, photo, copy, from_volume, from_path, to_volume, to_path, size, done FROM operation_files WHERE op = ?1 ORDER BY n")?;
+        q.query_map([op], |r| {
+            Ok(OpFile { op, n: r.get(0)?, group: r.get(1)?, photo: r.get(2)?, copy: r.get(3)?, from: (r.get(4)?, r.get(5)?), to: (r.get(6)?, r.get(7)?), size: r.get::<_, i64>(8)? as u64, done: r.get(9)? })
+        })?
+        .collect()
     }
+
+    /// Écrit tout ou rien. Le journal des rangements est sur le disque avant de rendre la main,
+    /// même en cas de coupure de courant.
+    pub fn write(&mut self, list: &[Write]) -> rusqlite::Result<()> {
+        let sure = list.iter().any(|w| matches!(w, Write::Operation(_) | Write::OpFiles(_)));
+        if sure {
+            self.c.pragma_update(None, "synchronous", "FULL")?;
+        }
+        let r = (|| {
+            let t = self.c.transaction()?;
+            for w in list {
+                one(&t, w)?;
+            }
+            t.commit()
+        })();
+        if sure {
+            self.c.pragma_update(None, "synchronous", "NORMAL")?;
+        }
+        r
+    }
+}
+
+/// Relit les fichiers d'une opération pendant que l'app tourne.
+pub fn op_files(op: i64) -> Result<Vec<OpFile>, String> {
+    let read = || {
+        let c = Connection::open_with_flags(path(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        Db { c }.op_files(op)
+    };
+    read().map_err(|e: rusqlite::Error| e.to_string())
 }
 
 fn one(t: &Transaction, w: &Write) -> rusqlite::Result<()> {
@@ -352,6 +407,16 @@ fn one(t: &Transaction, w: &Write) -> rusqlite::Result<()> {
                 }
             }
         }
+        Write::Operation(o) => {
+            let extra = serde_json::to_string(&o.extra).unwrap_or_default();
+            t.prepare_cached("INSERT OR REPLACE INTO operations VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")?.execute(params![o.id, o.at, o.name, o.agent, o.state.code(), o.undoes, o.photos as i64, o.done as i64, extra])?;
+        }
+        Write::OpFiles(list) => {
+            let mut q = t.prepare_cached("INSERT OR REPLACE INTO operation_files VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")?;
+            for f in list {
+                q.execute(params![f.op, f.n, f.group, f.photo, f.copy, f.from.0, f.from.1, f.to.0, f.to.1, f.size as i64, f.done])?;
+            }
+        }
     }
     Ok(())
 }
@@ -396,6 +461,11 @@ mod tests {
         let l = db.load().unwrap();
         assert!(l.photos.is_empty() && l.collections.is_empty() && l.members.is_empty() && l.stacks.is_empty());
         assert_eq!(l.imported, [(3, None, u64::MAX)]);
+        let extra = shelfcraft_core::operation::Extra { marks: vec![(7, Marks::default(), Marks { rating: 2, ..Default::default() })], members: vec![(4, vec![7])], albums: vec![4], folders: vec![("V".into(), "é".into())] };
+        let o = Operation { id: 5, at: 9, name: "Rangement".into(), agent: true, state: OpState::Stopped, undoes: Some(2), photos: 3, done: 1, extra };
+        let f = OpFile { op: 5, n: 1, group: 1, photo: Some(7), copy: true, from: ("V".into(), "a".into()), to: ("W".into(), "b".into()), size: 9, done: true };
+        db.write(&[Write::Operation(Box::new(o.clone())), Write::OpFiles(vec![f.clone()])]).unwrap();
+        assert_eq!((db.load().unwrap().operations, db.op_files(5).unwrap()), (vec![o], vec![f]));
     }
 
     /// Un catalogue de la V0.1 garde tout, et une copie de l'ancien format reste à côté.
@@ -427,6 +497,23 @@ mod tests {
         let l = Db::open(&path).unwrap().load().unwrap();
         assert_eq!((l.imports.len(), l.imported, l.collections.len()), (1, vec![(1, None, 5)], 0));
         assert!(path.with_extension("v2.sqlite").exists());
+    }
+
+    /// Un catalogue de la V0.3 garde ses collections et ses piles ; le journal commence vide.
+    #[test]
+    fn catalogue_de_la_v0_3() {
+        let path = temp("v3");
+        let c = Connection::open(&path).unwrap();
+        MIGRATIONS[..3].iter().for_each(|m| c.execute_batch(m).unwrap());
+        c.execute_batch("PRAGMA user_version = 3;").unwrap();
+        drop(c);
+        let album = Collection { id: 4, parent: None, name: "Mer".into(), content: Content::Album };
+        let mut db = Db::open(&path).unwrap();
+        db.write(&[Write::Collection(album.clone()), Write::Members(4, vec![7], vec![])]).unwrap();
+        drop(db);
+        let l = Db::open(&path).unwrap().load().unwrap();
+        assert_eq!((l.collections, l.operations.len()), (vec![album], 0));
+        assert!(path.with_extension("v3.sqlite").exists());
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub mod connect;
 mod import;
 mod organize;
 mod server;
+mod sort;
 pub mod tools;
 
 pub use server::{Server, guard};

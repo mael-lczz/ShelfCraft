@@ -187,6 +187,10 @@ impl App {
                 self.new_menu(ui, Some(c.id));
                 ui.separator();
             }
+            if ui.button(tr("Ranger ces photos par règles…")).clicked() {
+                self.open_sort(Some(Scope::Collection(c.id)), None);
+                ui.close();
+            }
             if ui.button(tr("Modifier…")).clicked() {
                 self.edit_collection(c.id);
                 ui.close();
