@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Version du format. Chaque ajout : une étape dans `MIGRATIONS`.
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
-const MIGRATIONS: [&str; 2] = ["
+const MIGRATIONS: [&str; 3] = ["
 CREATE TABLE volumes(uuid TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE sources(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, active INTEGER NOT NULL);
 CREATE TABLE folders(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, UNIQUE(volume, path));
@@ -27,6 +27,12 @@ CREATE TABLE imports(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, volume TEXT NO
   photos INTEGER NOT NULL, errors INTEGER NOT NULL, agent INTEGER NOT NULL);
 CREATE TABLE import_files(import INTEGER NOT NULL, photo INTEGER, print INTEGER NOT NULL);
 CREATE INDEX import_files_photo ON import_files(photo);
+", "
+CREATE TABLE collections(id INTEGER PRIMARY KEY, parent INTEGER, name TEXT NOT NULL, content TEXT NOT NULL);
+CREATE TABLE collection_photos(collection INTEGER NOT NULL, photo INTEGER NOT NULL, PRIMARY KEY(collection, photo)) WITHOUT ROWID;
+CREATE INDEX collection_photos_photo ON collection_photos(photo);
+CREATE TABLE stacks(id INTEGER PRIMARY KEY, open INTEGER NOT NULL);
+CREATE TABLE stack_photos(photo INTEGER PRIMARY KEY, stack INTEGER NOT NULL, place INTEGER NOT NULL);
 "];
 
 #[derive(Debug)]
@@ -64,11 +70,15 @@ pub struct Loaded {
     pub imports: Vec<Import>,
     /// Import, photo (`None` : oubliée depuis) et empreinte.
     pub imported: Vec<Imported>,
+    pub collections: Vec<Collection>,
+    pub members: Vec<(CollectionId, PhotoId)>,
+    pub stacks: Vec<Stack>,
 }
 
 pub type Imported = (i64, Option<PhotoId>, u64);
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // peu nombreux, et de courte vie
 pub enum Write {
     Volume(String, String),
     Source(Source),
@@ -77,6 +87,12 @@ pub enum Write {
     Forget(Vec<PhotoId>),
     Import(Import),
     Imported(Vec<Imported>),
+    Collection(Collection),
+    DropCollection(CollectionId),
+    /// Photos ajoutées, puis retirées.
+    Members(CollectionId, Vec<PhotoId>, Vec<PhotoId>),
+    /// Remplace la pile ; sans photo, elle disparaît.
+    Stack(Stack),
 }
 
 pub struct Db {
@@ -199,6 +215,24 @@ impl Db {
         for r in q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64)))? {
             out.imported.push(r?);
         }
+        let mut q = self.c.prepare("SELECT id, parent, name, content FROM collections ORDER BY id")?;
+        for r in q.query_map([], |r| Ok(Collection { id: r.get(0)?, parent: r.get(1)?, name: r.get(2)?, content: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default() }))? {
+            out.collections.push(r?);
+        }
+        let mut q = self.c.prepare("SELECT collection, photo FROM collection_photos")?;
+        for r in q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            out.members.push(r?);
+        }
+        let mut q = self.c.prepare("SELECT s.id, s.open, p.photo FROM stacks s JOIN stack_photos p ON p.stack = s.id ORDER BY s.id, p.place")?;
+        let mut list: Vec<(StackId, bool, Vec<PhotoId>)> = Vec::new();
+        for r in q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+            let (id, open, photo) = r?;
+            match list.last_mut().filter(|s| s.0 == id) {
+                Some(s) => s.2.push(photo),
+                None => list.push((id, open, vec![photo])),
+            }
+        }
+        out.stacks = list.into_iter().map(|(id, open, photos)| Stack { id, open, photos: photos.into() }).collect();
         Ok(out)
     }
 
@@ -266,9 +300,11 @@ fn one(t: &Transaction, w: &Write) -> rusqlite::Result<()> {
             ])?;
         }
         Write::Forget(ids) => {
-            let mut q = t.prepare_cached("DELETE FROM photos WHERE id = ?1")?;
-            for id in ids {
-                q.execute([id])?;
+            for sql in ["DELETE FROM photos WHERE id = ?1", "DELETE FROM collection_photos WHERE photo = ?1", "DELETE FROM stack_photos WHERE photo = ?1"] {
+                let mut q = t.prepare_cached(sql)?;
+                for id in ids {
+                    q.execute([id])?;
+                }
             }
             // L'empreinte reste : la photo garde sa mention « déjà importée ».
             let mut q = t.prepare_cached("UPDATE import_files SET photo = NULL WHERE photo = ?1")?;
@@ -284,6 +320,36 @@ fn one(t: &Transaction, w: &Write) -> rusqlite::Result<()> {
             let mut q = t.prepare_cached("INSERT INTO import_files VALUES(?1, ?2, ?3)")?;
             for (import, photo, print) in list {
                 q.execute(params![import, photo, *print as i64])?;
+            }
+        }
+        Write::Collection(c) => {
+            let content = serde_json::to_string(&c.content).unwrap_or_default();
+            t.prepare_cached("INSERT OR REPLACE INTO collections VALUES(?1, ?2, ?3, ?4)")?.execute(params![c.id, c.parent, c.name, content])?;
+        }
+        Write::DropCollection(id) => {
+            t.execute("DELETE FROM collections WHERE id = ?1", [id])?;
+            t.execute("DELETE FROM collection_photos WHERE collection = ?1", [id])?;
+        }
+        Write::Members(id, add, remove) => {
+            let mut q = t.prepare_cached("INSERT OR IGNORE INTO collection_photos VALUES(?1, ?2)")?;
+            for p in add {
+                q.execute([id, p])?;
+            }
+            let mut q = t.prepare_cached("DELETE FROM collection_photos WHERE collection = ?1 AND photo = ?2")?;
+            for p in remove {
+                q.execute([id, p])?;
+            }
+        }
+        Write::Stack(s) => {
+            t.prepare_cached("DELETE FROM stack_photos WHERE stack = ?1")?.execute([s.id])?;
+            if s.photos.is_empty() {
+                t.prepare_cached("DELETE FROM stacks WHERE id = ?1")?.execute([s.id])?;
+            } else {
+                t.prepare_cached("INSERT OR REPLACE INTO stacks VALUES(?1, ?2)")?.execute(params![s.id, s.open])?;
+                let mut q = t.prepare_cached("INSERT OR REPLACE INTO stack_photos VALUES(?1, ?2, ?3)")?;
+                for (k, p) in s.photos.iter().enumerate() {
+                    q.execute(params![p, s.id, k as i64])?;
+                }
             }
         }
     }
@@ -320,9 +386,15 @@ mod tests {
         db.write(&[Write::Import(i.clone()), Write::Imported(vec![(3, Some(7), u64::MAX)])]).unwrap();
         let l = db.load().unwrap();
         assert_eq!((l.imports, l.imported), (vec![i], vec![(3, Some(7), u64::MAX)]));
+        let c = Collection { id: 4, parent: Some(3), name: "É".into(), content: Content::Smart(Smart { filter: Filter { rating: Some((Cmp::Equal, 5)), labels: vec![None], ..Default::default() }, folder: Some(2) }) };
+        let s = Stack { id: 2, open: true, photos: [7, 5].into() };
+        db.write(&[Write::Collection(c.clone()), Write::Members(QUICK, vec![7, 8], vec![]), Write::Members(QUICK, vec![7], vec![8]), Write::Stack(s.clone())]).unwrap();
+        let l = db.load().unwrap();
+        assert_eq!((l.collections, l.members, l.stacks), (vec![c], vec![(QUICK, 7)], vec![s]));
+        db.write(&[Write::DropCollection(4), Write::Stack(Stack { id: 2, open: false, photos: [].into() })]).unwrap();
         db.write(&[Write::Forget(vec![7])]).unwrap();
         let l = db.load().unwrap();
-        assert!(l.photos.is_empty());
+        assert!(l.photos.is_empty() && l.collections.is_empty() && l.members.is_empty() && l.stacks.is_empty());
         assert_eq!(l.imported, [(3, None, u64::MAX)]);
     }
 
@@ -342,6 +414,19 @@ mod tests {
         let l = Db::open(&path).unwrap().load().unwrap();
         assert_eq!((l.photos.len(), l.photos[0].0.marks.rating, l.sources.len(), l.imports.len()), (1, 4, 1, 0));
         assert!(path.with_extension("v1.sqlite").exists());
+    }
+
+    /// Un catalogue de la V0.2 garde ses imports.
+    #[test]
+    fn catalogue_de_la_v0_2() {
+        let path = temp("v2");
+        let c = Connection::open(&path).unwrap();
+        MIGRATIONS[..2].iter().for_each(|m| c.execute_batch(m).unwrap());
+        c.execute_batch("INSERT INTO imports VALUES(1, 9, 'CARTE', '/x', 'copy', 3, 0, 0); INSERT INTO import_files VALUES(1, NULL, 5); PRAGMA user_version = 2;").unwrap();
+        drop(c);
+        let l = Db::open(&path).unwrap().load().unwrap();
+        assert_eq!((l.imports.len(), l.imported, l.collections.len()), (1, vec![(1, None, 5)], 0));
+        assert!(path.with_extension("v2.sqlite").exists());
     }
 
     #[test]

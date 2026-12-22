@@ -1,6 +1,6 @@
 //! Réglages et emplacements des fichiers de l'app.
 
-use crate::{ImportPrefs, Lang, Offer, Sort, VolumeRule};
+use crate::{Field, ImportPrefs, Lang, Offer, Sort, VolumeRule};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -59,10 +59,16 @@ pub struct Settings {
     pub sort: Sort,
     pub thumb: f32,
     pub filmstrip: bool,
-    pub left: bool,
-    pub right: bool,
+    /// Infos sous les vignettes.
     pub overlays: bool,
+    /// Infos posées sur la photo : 0 aucune, 1 ou 2 pour l'un des deux jeux.
+    pub info: u8,
+    pub info_sets: [Vec<Field>; 2],
+    /// Panneau des métadonnées.
+    pub fields: Vec<Field>,
     pub filter_bar: bool,
+    /// Un RAW et son JPEG forment une pile.
+    pub pairs: bool,
     /// La connexion des agents IA a été proposée.
     pub agents_asked: bool,
     /// Quand un disque est branché.
@@ -85,10 +91,12 @@ impl Default for Settings {
             sort: Sort::default(),
             thumb: 190.0,
             filmstrip: true,
-            left: true,
-            right: true,
             overlays: true,
+            info: 1,
+            info_sets: crate::field::overlays(),
+            fields: crate::field::panel(),
             filter_bar: true,
+            pairs: true,
             agents_asked: false,
             offer: Offer::default(),
             volumes: BTreeMap::new(),

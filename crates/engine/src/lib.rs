@@ -8,6 +8,7 @@ mod history;
 mod import;
 mod library;
 mod marks;
+mod organize;
 mod scan;
 mod sidecar;
 mod watch;
@@ -19,6 +20,7 @@ pub use history::{Action, Step};
 pub use import::{Ask, Group, ImportState, Phase, Plan, Preview};
 pub use library::Library;
 pub use marks::Change;
+pub use organize::{Pairs, Request};
 pub use shelfcraft_catalog::OpenError;
 pub use work::Loaded;
 
@@ -97,6 +99,8 @@ pub(crate) struct Inner {
     pub ejected: Mutex<HashSet<String>>,
     pub imports: Mutex<import::Imports>,
     pub import_stop: AtomicBool,
+    /// Demandes des agents qui attendent un accord.
+    pub requests: Mutex<Vec<Request>>,
     /// Une interface peut demander l'accord de l'utilisateur.
     pub confirm: AtomicBool,
 }
@@ -221,6 +225,7 @@ impl Engine {
             ejected: Mutex::default(),
             imports: Mutex::default(),
             import_stop: AtomicBool::new(false),
+            requests: Mutex::default(),
             confirm: AtomicBool::new(false),
         });
         inner.plug(&mounted, true);
@@ -425,6 +430,9 @@ impl Engine {
                 self.inner.save_photos(&ids);
                 self.inner.mark_dirty(&ids);
             }
+            Action::Collections(list) => self.put_collections(list, back),
+            Action::Members(id, photos, add) => self.put_members(*id, photos, *add != back),
+            Action::Stacks(list) => self.put_stacks(list, back),
             Action::Source(id, added) => self.set_source(*id, *added != back),
             Action::Forget(list) => {
                 let mut lib = self.inner.write();
@@ -438,6 +446,7 @@ impl Engine {
                     drop(lib);
                     self.inner.save_photos(&ids);
                     self.inner.save(vec![Write::Imported(journal)]);
+                    self.rejoin(&ids);
                 } else {
                     ids.iter().for_each(|i| drop(lib.remove(*i)));
                     drop(lib);

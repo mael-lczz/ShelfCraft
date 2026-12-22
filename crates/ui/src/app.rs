@@ -1,6 +1,7 @@
 //! L'application : état, boucle, commandes.
 
 use crate::commands::{self, Cmd, MenuState};
+use crate::docks::{Layout, Pane};
 use crate::dialogs::Dialog;
 use crate::icons::Icons;
 use crate::loupe::Zoom;
@@ -13,15 +14,47 @@ use shelfcraft_engine::{Engine, Loaded, OpenError, Options};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-/// Vue centrale. La comparaison et l'ensemble (V0.3) s'ajouteront ici : `photo_view` sait déjà se
-/// dessiner dans n'importe quel rectangle, avec son propre zoom.
+/// Vue centrale.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mode {
     #[default]
     Grid,
     Loupe,
+    Compare,
+    Survey,
+}
+
+/// Tab masque les panneaux, comme dans Lightroom, au lieu de promener le focus.
+#[derive(Default)]
+struct TabKey {
+    /// Aucune fenêtre n'est ouverte par-dessus : la touche est à nous.
+    free: AtomicBool,
+    pressed: AtomicBool,
+}
+
+struct TabPlugin(Arc<TabKey>);
+
+impl egui::Plugin for TabPlugin {
+    fn debug_name(&self) -> &'static str {
+        "tab"
+    }
+    fn input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        if !self.0.free.load(Relaxed) || ctx.text_edit_focused() {
+            return;
+        }
+        raw.events.retain(|e| match e {
+            Event::Key { key: Key::Tab, modifiers: m, pressed, repeat, .. } if !m.command && !m.ctrl && !m.alt => {
+                if *pressed && !*repeat {
+                    self.0.pressed.store(true, Relaxed);
+                }
+                false
+            }
+            _ => true,
+        });
+    }
 }
 
 /// Ce que les panneaux et les listes affichent, recalculé quand la bibliothèque change.
@@ -80,6 +113,17 @@ pub struct App {
     pub mode: Mode,
     pub full: bool,
     pub zoom: Zoom,
+    pub compare: crate::views::Compare,
+
+    pub layout: Layout,
+    /// Panneaux à montrer dès que la disposition est disponible.
+    pub show_panes: Vec<Pane>,
+    /// Photos de chaque collection ; les dynamiques se comptent une par image d'écran.
+    pub counts: HashMap<CollectionId, usize>,
+    counting: Vec<CollectionId>,
+    /// Où revenir quand la recherche globale se termine.
+    pub search_from: Option<Scope>,
+    tab: Arc<TabKey>,
 
     // Demandes d'images de cette image d'écran.
     pub want_thumbs: Vec<PhotoId>,
@@ -145,6 +189,9 @@ pub fn start(cc: &eframe::CreationContext<'_>, s: Start) -> Box<dyn eframe::App>
 impl App {
     pub fn new(ctx: &Context, gpu: Option<eframe::egui_wgpu::RenderState>, s: Start) -> Result<App, OpenError> {
         theme::install(ctx);
+        ctx.add_plugin(crate::docks::NameSplitters);
+        let tab = Arc::new(TabKey::default());
+        ctx.add_plugin(TabPlugin(tab.clone()));
         // Les flèches et Tab ne promènent pas le focus : elles parcourent les photos.
         let settings = Settings::load();
         i18n::set_ui(settings.ui_lang());
@@ -158,7 +205,7 @@ impl App {
             let _ = engine.add_source(f, false);
         }
         WIDE.set(s.wide);
-        Ok(App {
+        let mut app = App {
             textures: Textures::new(ctx, gpu),
             engine,
             settings,
@@ -184,6 +231,13 @@ impl App {
             mode: Mode::Grid,
             full: false,
             zoom: Zoom::default(),
+            compare: Default::default(),
+            layout: Layout::default(),
+            show_panes: Vec::new(),
+            counts: HashMap::new(),
+            counting: Vec::new(),
+            search_from: None,
+            tab,
             want_thumbs: Vec::new(),
             want_large: Vec::new(),
             visible: HashSet::new(),
@@ -213,7 +267,9 @@ impl App {
             last_dt: 0.0,
             #[cfg(target_os = "macos")]
             native: s.native_menu.then(|| crate::mac::NativeMenu::new(ctx)),
-        })
+        };
+        app.load_layout();
+        Ok(app)
     }
 
     pub fn toast(&mut self, t: impl Into<String>) {
@@ -248,7 +304,12 @@ impl App {
             } else {
                 let t = Instant::now();
                 let old = self.active.and_then(|a| self.place.get(&a)).copied();
-                self.photos = lib.view(&self.scope, &self.filter, self.settings.sort);
+                if let Scope::Collection(id) = self.scope
+                    && lib.collection(id).is_none()
+                {
+                    self.scope = Scope::All;
+                }
+                self.photos = lib.view_stacked(&self.scope, &self.filter, self.settings.sort, self.settings.pairs);
                 self.place = self.photos.iter().enumerate().map(|(k, id)| (*id, k)).collect();
                 self.view_cost = t.elapsed();
                 self.view_at = Some(Instant::now());
@@ -274,6 +335,24 @@ impl App {
                 ctx.request_repaint_after(wait);
             } else {
                 self.facets = facets(&lib);
+                self.counting = lib.collections.keys().copied().chain([QUICK]).collect();
+                self.counts.retain(|id, _| *id == QUICK || lib.collections.contains_key(id));
+            }
+        }
+        // Les albums tout de suite ; un seul calcul plus long par image.
+        while let Some(id) = self.counting.pop() {
+            let n = match lib.collection(id).map(|c| c.content) {
+                None => continue,
+                Some(Content::Album) => lib.members.get(&id).map_or(0, |m| m.iter().filter(|i| lib.get(**i).is_some_and(|p| lib.is_active(p.folder))).count()),
+                _ => {
+                    let ok = lib.in_collection(id);
+                    lib.visible().filter(|p| ok(p)).count()
+                }
+            };
+            self.counts.insert(id, n);
+            if lib.collections.get(&id).is_some_and(|c| c.content != Content::Album) {
+                ctx.request_repaint();
+                break;
             }
         }
     }
@@ -297,6 +376,13 @@ impl App {
 
     /// Clic dans la grille ou la pellicule.
     pub fn click(&mut self, id: PhotoId, m: egui::Modifiers) {
+        if self.mode == Mode::Compare {
+            return self.set_candidate(id);
+        }
+        if self.mode == Mode::Survey && !m.shift && !m.command && self.selected.contains(&id) {
+            self.active = Some(id);
+            return;
+        }
         if m.shift {
             self.extend_to(id);
         } else if m.command {
@@ -322,11 +408,19 @@ impl App {
     /// Va à la photo numéro `k`.
     pub fn go(&mut self, k: usize, extend: bool) {
         let Some(id) = self.photos.get(k.min(self.photos.len().saturating_sub(1))).copied() else { return };
+        if self.mode == Mode::Compare {
+            return self.set_candidate(id);
+        }
         self.heading = if self.active_place().is_some_and(|a| k < a) { -1 } else { 1 };
         if extend && self.mode == Mode::Grid { self.extend_to(id) } else { self.select_only(id) }
         self.reveal = [true; 2];
     }
     pub fn step(&mut self, by: isize, extend: bool) {
+        match self.mode {
+            Mode::Compare => return self.next_candidate(by),
+            Mode::Survey => return self.survey_step(by),
+            _ => {}
+        }
         if let Some(k) = self.active_place() {
             let n = self.photos.len() as isize;
             let to = k as isize + by;
@@ -342,8 +436,12 @@ impl App {
     pub fn active_place(&self) -> Option<usize> {
         self.place.get(&self.active?).copied()
     }
-    /// Photos auxquelles une action s'applique.
+    /// Photos que l'on note : celle qui est active quand plusieurs sont regardées ensemble.
     pub fn targets(&self) -> Vec<PhotoId> {
+        if matches!(self.mode, Mode::Compare | Mode::Survey) { self.active.into_iter().collect() } else { self.chosen() }
+    }
+    /// Photos choisies, dans l'ordre affiché.
+    pub fn chosen(&self) -> Vec<PhotoId> {
         let mut v: Vec<PhotoId> = self.selected.iter().copied().collect();
         v.sort_by_key(|i| self.place.get(i));
         v
@@ -407,7 +505,7 @@ impl App {
             Cmd::RotateRight => self.mark(ctx, shelfcraft_engine::Change::Rotate(true)),
             Cmd::Keywords => {
                 self.set_full(ctx, false);
-                self.settings.right = true;
+                self.show_pane(Pane::Keywords);
                 self.focus_keyword = true;
             }
             Cmd::AutoAdvance => self.toggle(|s| &mut s.auto_advance),
@@ -426,8 +524,72 @@ impl App {
                     self.set_full(ctx, !self.full);
                 }
             }
+            Cmd::Compare => {
+                self.set_full(ctx, false);
+                self.open_compare();
+            }
+            Cmd::Survey => {
+                self.set_full(ctx, false);
+                self.open_survey();
+            }
+            Cmd::Quick => self.quick(),
+            Cmd::NewCollection => self.new_collection(Content::Album, None),
+            Cmd::NewSmart => self.new_collection(Content::Smart(Smart::default()), None),
+            Cmd::NewSet => self.new_collection(Content::Set, None),
+            Cmd::ExportCollections => self.export_collections(),
+            Cmd::ImportCollections => self.import_collections(),
+            Cmd::Stack => {
+                // La photo active passe sur le dessus.
+                let mut ids = self.chosen();
+                ids.sort_by_key(|i| Some(*i) != self.active);
+                if let Err(e) = self.engine.stack(&ids, self.settings.pairs, false) {
+                    self.toast(e);
+                }
+                self.selected = self.active.into_iter().collect();
+                self.stale = true;
+            }
+            Cmd::Unstack => {
+                if self.engine.unstack(&self.chosen(), false) == 0 {
+                    self.toast(tr("Aucune pile faite à la main dans la sélection."));
+                }
+                self.stale = true;
+            }
+            Cmd::StackToggle => {
+                let lib = self.engine.library();
+                let pairs = self.settings.pairs.then(|| lib.pairs());
+                let group = self.active.and_then(|a| lib.group(a, pairs.as_deref()));
+                drop(lib);
+                match group {
+                    Some(g) => self.open_stack(&g.photos, !g.open),
+                    None => self.toast(tr("Cette photo n'est pas dans une pile.")),
+                }
+            }
+            Cmd::StackCover => {
+                if let Some(Err(e)) = self.active.map(|a| self.engine.cover(a, self.settings.pairs, false)) {
+                    self.toast(e);
+                }
+                self.stale = true;
+            }
+            Cmd::StacksOpen | Cmd::StacksClose => {
+                self.engine.open_stacks(None, cmd == Cmd::StacksOpen, self.settings.pairs);
+                self.stale = true;
+                self.reveal = [true; 2];
+            }
+            Cmd::Pairs => {
+                self.toggle(|s| &mut s.pairs);
+                self.stale = true;
+            }
+            Cmd::Panels => self.toggle_panels(),
+            Cmd::Pane(p) => self.toggle_pane(p),
+            Cmd::Space(k) => self.choose_space(k),
+            Cmd::SaveSpace => {
+                let name = self.space_index().filter(|k| *k >= crate::docks::BUILTIN.len()).and_then(|k| self.space_names().get(k).cloned());
+                self.dialogs.push(Dialog::SaveSpace(name.unwrap_or_default()));
+            }
+            Cmd::DeleteSpace(name) => self.delete_space(&name),
+            Cmd::ResetSpace => self.reset_space(),
             Cmd::Zoom => {
-                if self.mode == Mode::Grid {
+                if matches!(self.mode, Mode::Grid | Mode::Survey) {
                     self.open_loupe();
                 }
                 self.zoom.toggle(None);
@@ -437,14 +599,23 @@ impl App {
             Cmd::Search => {
                 self.set_full(ctx, false);
                 self.settings.filter_bar = true;
+                // Partout, quel que soit le dossier affiché ; Échap y ramène.
+                if self.scope != Scope::All {
+                    self.search_from = Some(self.scope.clone());
+                    self.look_at(Scope::All);
+                }
                 self.focus_search = true;
             }
             Cmd::ClearFilters => self.clear_filters(),
             Cmd::FilterBar => self.toggle(|s| &mut s.filter_bar),
-            Cmd::LeftPanel => self.toggle(|s| &mut s.left),
-            Cmd::RightPanel => self.toggle(|s| &mut s.right),
+            Cmd::LeftPanel => self.toggle_side(0),
+            Cmd::RightPanel => self.toggle_side(1),
             Cmd::Filmstrip => self.toggle(|s| &mut s.filmstrip),
-            Cmd::Overlays => self.toggle(|s| &mut s.overlays),
+            Cmd::Overlays if self.mode == Mode::Grid => self.toggle(|s| &mut s.overlays),
+            Cmd::Overlays => {
+                self.settings.info = (self.settings.info + 1) % 3;
+                self.keep_settings();
+            }
             Cmd::Sort(key) => {
                 self.settings.sort.key = key;
                 self.resort();
@@ -454,6 +625,16 @@ impl App {
                 self.resort();
             }
         }
+    }
+
+    /// Ouvre ou ferme une pile ; fermée, c'est sa couverture qui reste choisie.
+    pub fn open_stack(&mut self, photos: &[PhotoId], open: bool) {
+        self.engine.open_stacks(Some(photos), open, self.settings.pairs);
+        if let Some(cover) = photos.iter().find(|i| self.place.contains_key(i)).filter(|_| !open) {
+            self.select_only(*cover);
+        }
+        self.stale = true;
+        self.reveal = [true; 2];
     }
 
     pub fn toggle(&mut self, f: impl Fn(&mut Settings) -> &mut bool) {
@@ -480,7 +661,7 @@ impl App {
     }
     pub fn open_loupe(&mut self) {
         if self.active.is_some() {
-            if self.mode == Mode::Grid {
+            if self.mode != Mode::Loupe {
                 self.zoom = Zoom::default();
             }
             self.mode = Mode::Loupe;
@@ -538,7 +719,24 @@ impl App {
         use egui::Key::*;
         let grid = self.mode == Mode::Grid;
         let cols = self.columns as isize;
+        if self.mode == Mode::Compare {
+            match key {
+                ArrowUp => return self.promote(),
+                ArrowDown => return self.swap_pair(),
+                PageUp | PageDown => return,
+                _ => {}
+            }
+        }
+        if self.mode == Mode::Survey && matches!(key, Home | End | PageUp | PageDown) {
+            return;
+        }
         match key {
+            Delete | Backspace => {
+                if let Some(id) = self.shown_album() {
+                    let ids = self.targets();
+                    self.collect(id, &ids, false);
+                }
+            }
             ArrowLeft => self.step(-1, shift),
             ArrowRight => self.step(1, shift),
             ArrowUp => self.step(if grid { -cols } else { -1 }, shift),
@@ -551,7 +749,7 @@ impl App {
             Home => self.go(0, shift),
             End => self.go(usize::MAX, shift),
             Space | Enter => {
-                if grid { self.open_loupe() } else { self.zoom.toggle(None) }
+                if grid || self.mode == Mode::Survey { self.open_loupe() } else { self.zoom.toggle(None) }
             }
             Escape => {
                 if self.full {
@@ -592,7 +790,7 @@ impl App {
 
     pub fn menu_state(&self) -> MenuState {
         let s = &self.settings;
-        MenuState { undo: self.tips.0.clone(), redo: self.tips.1.clone(), sort: s.sort, filter_bar: s.filter_bar, left: s.left, right: s.right, filmstrip: s.filmstrip, overlays: s.overlays, auto_advance: s.auto_advance, lang: i18n::ui(), keys: commands::revision() }
+        MenuState { undo: self.tips.0.clone(), redo: self.tips.1.clone(), sort: s.sort, filter_bar: s.filter_bar, left: self.side_on(0), right: self.side_on(1), filmstrip: s.filmstrip, overlays: if self.mode == Mode::Grid { s.overlays } else { s.info > 0 }, pairs: s.pairs, panes: Pane::PANELS.into_iter().filter(|p| self.pane_open(*p)).collect(), spaces: self.space_names(), space: self.space_index(), auto_advance: s.auto_advance, lang: i18n::ui(), keys: commands::revision() }
     }
 
     // --- Images ----------------------------------------------------------------------------------
@@ -612,7 +810,7 @@ impl App {
     /// Des images demandées ne sont pas encore là.
     #[cfg(test)]
     pub fn pending(&self) -> bool {
-        self.stale || !self.asked.0.is_empty() || !self.asked.1.is_empty() || self.textures.busy()
+        self.stale || !self.counting.is_empty() || !self.asked.0.is_empty() || !self.asked.1.is_empty() || self.textures.busy()
     }
 
     /// Envoie au moteur ce que l'écran vient de demander.
@@ -723,12 +921,18 @@ impl eframe::App for App {
             } else {
                 self.quitting = true;
                 let _ = self.settings.save();
+                self.save_layout();
             }
         }
         self.watch_imports(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
+        if self.tab.pressed.swap(false, Relaxed) && !self.full {
+            self.toggle_panels();
+        }
+        self.tab.free.store(self.dialogs.is_empty() && self.import.is_none(), Relaxed);
         self.shortcuts(&ctx);
+        self.watch_agents();
         self.refresh(&ctx);
 
         if self.full {
@@ -742,20 +946,10 @@ impl eframe::App for App {
                 self.filter_bar(ui);
             }
             self.status_bar(ui);
-            if self.settings.left {
-                self.left_panel(ui);
-            }
-            if self.settings.right {
-                self.right_panel(ui);
-            }
             if self.settings.filmstrip && !self.photos.is_empty() {
                 self.filmstrip(ui);
             }
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::canvas())).show(ui, |ui| match self.mode {
-                _ if self.photos.is_empty() => self.empty(ui),
-                Mode::Grid => self.grid(ui),
-                Mode::Loupe => self.loupe(ui),
-            });
+            self.dock_ui(ui);
         }
         self.show_dialogs(&ctx);
         self.show_toast(&ctx);
@@ -771,6 +965,13 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Demandes des agents qui ont besoin d'un accord.
+    fn watch_agents(&mut self) {
+        for r in self.engine.requests() {
+            self.dialogs.push(Dialog::AgentAsk(r));
+        }
+    }
+
     fn window_title(&self) -> String {
         let name = self.active.filter(|_| self.mode == Mode::Loupe).and_then(|a| self.engine.library().get(a).map(|p| p.name.clone()));
         name.map_or("ShelfCraft".into(), |n| format!("{n} - ShelfCraft"))

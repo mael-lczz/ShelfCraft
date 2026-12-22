@@ -1,5 +1,6 @@
 //! Historique : chaque action s'annule et se rétablit, celles des agents aussi.
 
+use crate::organize::Kept;
 use shelfcraft_core::*;
 
 /// Au-delà, les plus anciennes étapes sont oubliées.
@@ -13,6 +14,11 @@ pub enum Action {
     Source(i64, bool),
     /// Photos manquantes retirées de la bibliothèque.
     Forget(Vec<(Photo, Synced)>),
+    /// Avant et après, pour chaque collection.
+    Collections(Vec<(CollectionId, Option<Kept>, Option<Kept>)>),
+    /// Photos ajoutées à un album (`true`) ou retirées.
+    Members(CollectionId, Vec<PhotoId>, bool),
+    Stacks(Vec<(StackId, Option<Stack>, Option<Stack>)>),
 }
 
 #[derive(Clone, Debug)]

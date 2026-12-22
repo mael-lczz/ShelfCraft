@@ -4,6 +4,8 @@ use egui::{Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureOp
 use std::collections::HashMap;
 
 const ICONS: &[(&str, &str)] = &[
+    ("chevron-up", include_str!("../../../assets/icons/chevron-up.svg")),
+    ("chevron-left", include_str!("../../../assets/icons/chevron-left.svg")),
     ("chevron-down", include_str!("../../../assets/icons/chevron-down.svg")),
     ("chevron-right", include_str!("../../../assets/icons/chevron-right.svg")),
     ("circle-off", include_str!("../../../assets/icons/circle-off.svg")),
@@ -27,6 +29,17 @@ const ICONS: &[(&str, &str)] = &[
     ("sc-warn", include_str!("../../../assets/icons/sc-warn.svg")),
     ("search", include_str!("../../../assets/icons/search.svg")),
     ("settings", include_str!("../../../assets/icons/settings.svg")),
+    ("sh-album", include_str!("../../../assets/icons/sh-album.svg")),
+    ("sh-compare", include_str!("../../../assets/icons/sh-compare.svg")),
+    ("sh-link", include_str!("../../../assets/icons/sh-link.svg")),
+    ("sh-more", include_str!("../../../assets/icons/sh-more.svg")),
+    ("sh-promote", include_str!("../../../assets/icons/sh-promote.svg")),
+    ("sh-quick", include_str!("../../../assets/icons/sh-quick.svg")),
+    ("sh-set", include_str!("../../../assets/icons/sh-set.svg")),
+    ("sh-smart", include_str!("../../../assets/icons/sh-smart.svg")),
+    ("sh-stack", include_str!("../../../assets/icons/sh-stack.svg")),
+    ("sh-survey", include_str!("../../../assets/icons/sh-survey.svg")),
+    ("sh-swap", include_str!("../../../assets/icons/sh-swap.svg")),
     ("sh-agent", include_str!("../../../assets/icons/sh-agent.svg")),
     ("sh-card", include_str!("../../../assets/icons/sh-card.svg")),
     ("sh-drive", include_str!("../../../assets/icons/sh-drive.svg")),

@@ -2,8 +2,10 @@
 
 mod agents;
 mod app;
+mod collections;
 mod commands;
 mod dialogs;
+mod docks;
 mod filters;
 mod fonts;
 mod grid;
@@ -18,6 +20,7 @@ mod panels;
 mod settings;
 mod textures;
 mod theme;
+mod views;
 mod widgets;
 
 pub use app::{App, Start, start};

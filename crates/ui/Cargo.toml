@@ -13,6 +13,9 @@ shelfcraft-engine.workspace = true
 shelfcraft-mcp.workspace = true
 egui.workspace = true
 eframe.workspace = true
+egui_dock.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 rfd.workspace = true
 resvg.workspace = true
 

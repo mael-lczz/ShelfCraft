@@ -39,8 +39,8 @@ impl App {
         self.photo_view(ui, r, id, &mut z);
         self.zoom = z;
         self.preload(r, ui.ctx().pixels_per_point());
-        if self.settings.overlays {
-            self.loupe_info(ui, r, id);
+        if self.settings.info > 0 {
+            self.overlay(ui, r, id, None);
         }
     }
 
@@ -57,7 +57,7 @@ impl App {
     }
 
     /// Côté utile d'une photo ajustée à `r`, par paliers.
-    fn side(&self, r: Rect, ppp: f32) -> u32 {
+    pub fn side(&self, r: Rect, ppp: f32) -> u32 {
         (((r.width().max(r.height()) * ppp / 256.0).ceil() * 256.0) as u32).clamp(512, self.textures.max_side)
     }
 
@@ -76,7 +76,7 @@ impl App {
         }
     }
 
-    fn want_large(&mut self, id: PhotoId, side: u32) {
+    pub fn want_large(&mut self, id: PhotoId, side: u32) {
         let lib = self.engine.library();
         let Some(p) = lib.get(id) else { return };
         if p.missing || lib.is_offline(p) {
@@ -91,10 +91,11 @@ impl App {
     }
 
     /// Une photo dans `r`, avec clic pour zoomer, glisser pour déplacer, pincement pour un zoom libre.
-    pub fn photo_view(&mut self, ui: &mut Ui, r: Rect, id: PhotoId, z: &mut Zoom) {
+    /// Renvoie `true` si on vient d'appuyer dessus.
+    pub fn photo_view(&mut self, ui: &mut Ui, r: Rect, id: PhotoId, z: &mut Zoom) -> bool {
         let resp = ui.interact(r, egui::Id::unique(("view", r.min.x as i32, r.min.y as i32)), Sense::click_and_drag());
         let lib = self.engine.library();
-        let Some(p) = lib.get(id) else { return };
+        let Some(p) = lib.get(id) else { return false };
         let (print, o, upright, preview) = (p.print, p.orientation(), p.upright(), p.shot.preview);
         let (missing, offline, error, name) = (p.missing, lib.is_offline(p), p.error.clone(), p.name.clone());
         drop(lib);
@@ -118,13 +119,14 @@ impl App {
             } else if offline {
                 tr("Disque débranché : l'aperçu n'est plus dans le cache.").into()
             } else {
-                return;
+                return false;
             };
             self.icons.paint(&painter, if missing { "sh-missing" } else { "image" }, r.center() - vec2(0.0, 30.0), 44.0, theme::disabled());
             let g = painter.layout(text, FontId::proportional(13.0), theme::faint(), (r.width() - 60.0).clamp(80.0, 420.0));
             painter.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 8.0), g, theme::faint());
-            return;
+            return resp.is_pointer_button_down_on();
         };
+        let pressed = resp.is_pointer_button_down_on();
         let (tw, th) = if o.swaps() { (t.h, t.w) } else { (t.w, t.h) };
         // Taille de l'image entière : celle de l'aperçu intégré, connue avant qu'elle soit là.
         let long = preview.0.max(preview.1).max(if large.is_some() { tw.max(th) } else { 0 }).max(1) as f32;
@@ -198,32 +200,40 @@ impl App {
         if z.scale.is_some() && t.side < self.textures.max_side && !missing && !offline && self.want_large.iter().any(|w| w.0 == id) {
             ui.ctx().request_repaint();
         }
+        pressed
     }
 
-    fn loupe_info(&mut self, ui: &mut Ui, r: Rect, id: PhotoId) {
+    /// Ce que la photo seule ne sait pas : sa place, son dossier, ses collections.
+    pub fn around(&self, id: PhotoId) -> field::Around {
         let lib = self.engine.library();
-        let Some(p) = lib.get(id) else { return };
-        let k = self.place.get(&id).map_or(0, |k| k + 1);
-        let date = p.shot.taken.map(|t| date::show(t, true)).unwrap_or_default();
-        let lines = [(p.name.clone(), 14.0, theme::semibold(14.0)), (format!("{k} / {}    {date}", self.photos.len()), 12.0, FontId::proportional(12.0)), (p.shot.summary(), 12.0, FontId::proportional(12.0))];
-        drop(lib);
+        let folder = lib.get(id).and_then(|p| lib.folder_path(p.folder)).map(|d| d.display().to_string()).unwrap_or_default();
+        let place = self.place.get(&id).map(|k| format!("{} / {}", k + 1, self.photos.len())).unwrap_or_default();
+        field::Around { place, folder, collections: lib.albums_of(id) }
+    }
+
+    /// Infos posées sur la photo, avec un titre en comparaison.
+    pub fn overlay(&mut self, ui: &mut Ui, r: Rect, id: PhotoId, title: Option<&str>) {
+        let Some(p) = self.engine.library().get(id).cloned() else { return };
+        let around = self.around(id);
+        let mut lines: Vec<(String, bool)> = title.map(|t| (t.to_string(), true)).into_iter().collect();
+        if let Some(set) = usize::from(self.settings.info).checked_sub(1).and_then(|k| self.settings.info_sets.get(k)) {
+            lines.extend(set.iter().filter_map(|f| Some((f.text(&p, &around)?.replace('\n', "  "), *f == Field::Name))));
+        }
         let painter = ui.painter().with_clip_rect(r);
         let mut at = r.min + vec2(14.0, 12.0);
-        for (t, size, font) in lines {
-            if t.trim().is_empty() {
-                continue;
-            }
-            let g = painter.layout_no_wrap(t, font, Color32::WHITE);
-            let back = Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 2.0));
-            painter.rect_filled(back, 4.0, Color32::from_black_alpha(120));
+        for (t, strong) in lines {
+            let (size, font) = if strong { (14.0, theme::semibold(14.0)) } else { (12.0, FontId::proportional(12.0)) };
+            let g = painter.layout(t, font, Color32::WHITE, (r.width() - 28.0).max(60.0));
+            let h = g.size().y.max(size + 3.0);
+            painter.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 2.0)), 4.0, Color32::from_black_alpha(120));
             painter.galley(at, g, Color32::WHITE);
-            at.y += size + 9.0;
+            at.y += h + 6.0;
         }
         self.marks_badge(ui, r, id);
     }
 
     /// Drapeau, étoiles et couleur, en bas de la photo.
-    fn marks_badge(&mut self, ui: &mut Ui, r: Rect, id: PhotoId) {
+    pub fn marks_badge(&mut self, ui: &mut Ui, r: Rect, id: PhotoId) {
         let Some((m, unsaved)) = self.engine.library().get(id).map(|p| (p.marks.clone(), p.xmp_error.is_some())) else { return };
         let mut w = m.rating as f32 * 18.0;
         w += if m.flag != Flag::None { 24.0 } else { 0.0 };
@@ -267,7 +277,7 @@ impl App {
         } else if none {
             (tr("Ta bibliothèque est vide"), tr("Ajoute un dossier de photos. Elles restent où elles sont : ShelfCraft ne les modifie, ne les déplace et ne les supprime jamais."))
         } else {
-            (tr("Aucune photo ici"), tr("Aucune photo ne correspond à ce dossier et à ces filtres."))
+            (tr("Aucune photo ici"), if matches!(self.scope, Scope::Collection(_)) && self.filter.is_empty() { tr("Cette collection est vide. Glisse des photos sur son nom, ou choisis-la dans leur menu.") } else { tr("Aucune photo ne correspond à ce dossier et à ces filtres.") })
         };
         paint_text(ui.painter(), Rect::from_center_size(r.center() - vec2(0.0, 34.0), vec2(r.width(), 24.0)), title, 18.0, theme::text(), Align2::CENTER_CENTER);
         let g = ui.painter().layout(text.into(), FontId::proportional(13.0), theme::faint(), 380.0);

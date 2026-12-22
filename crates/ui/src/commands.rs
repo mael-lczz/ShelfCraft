@@ -1,5 +1,6 @@
 //! Commandes, libellés, raccourcis et arbre des menus (partagé par le menu natif et la fenêtre).
 
+use crate::docks::{BUILTIN, Pane};
 use egui::{Key, KeyboardShortcut, Modifiers};
 use shelfcraft_core::{Flag, Label, Lang, SortKey, tf, tr};
 use std::cell::{Cell, RefCell};
@@ -29,6 +30,8 @@ pub enum Cmd {
     AutoAdvance,
     Grid,
     Loupe,
+    Compare,
+    Survey,
     FullScreen,
     Zoom,
     Bigger,
@@ -38,7 +41,27 @@ pub enum Cmd {
     FilterBar,
     LeftPanel,
     RightPanel,
+    /// Tous les panneaux.
+    Panels,
+    Pane(Pane),
+    Space(usize),
+    SaveSpace,
+    DeleteSpace(String),
+    ResetSpace,
     Filmstrip,
+    Quick,
+    NewCollection,
+    NewSmart,
+    NewSet,
+    ExportCollections,
+    ImportCollections,
+    Stack,
+    Unstack,
+    StackToggle,
+    StackCover,
+    StacksOpen,
+    StacksClose,
+    Pairs,
     Overlays,
     Sort(SortKey),
     SortReverse,
@@ -170,6 +193,14 @@ pub fn default_shortcut(cmd: &Cmd) -> Option<KeyboardShortcut> {
         Cmd::Keywords => (CMD, Key::K),
         Cmd::Grid => (NO, Key::G),
         Cmd::Loupe => (NO, Key::E),
+        Cmd::Compare => (NO, Key::C),
+        Cmd::Survey => (NO, Key::N),
+        Cmd::Quick => (NO, Key::B),
+        Cmd::NewCollection => (CMD, Key::N),
+        Cmd::Stack => (CMD, Key::G),
+        Cmd::Unstack => (CMD_SHIFT, Key::G),
+        Cmd::StackToggle => (NO, Key::S),
+        Cmd::StackCover => (Modifiers::SHIFT, Key::S),
         Cmd::FullScreen => (NO, Key::F),
         Cmd::Zoom => (NO, Key::Z),
         Cmd::Bigger => (NO, Key::Plus),
@@ -215,7 +246,10 @@ pub fn bindable() -> Vec<Cmd> {
     let mut v = vec![Flag(shelfcraft_core::Flag::Pick), Flag(shelfcraft_core::Flag::Reject), Flag(shelfcraft_core::Flag::None)];
     v.extend((0..=5).map(Rating));
     v.extend(shelfcraft_core::Label::ALL.map(|l| Label(Some(l))));
-    v.extend([Label(None), RotateLeft, RotateRight, Keywords, AutoAdvance, Grid, Loupe, FullScreen, Zoom, Bigger, Smaller, Search, ClearFilters, FilterBar, LeftPanel, RightPanel, Filmstrip, Overlays]);
+    v.extend([Label(None), RotateLeft, RotateRight, Keywords, AutoAdvance, Quick, Grid, Loupe, Compare, Survey, FullScreen, Zoom, Bigger, Smaller, Search, ClearFilters, FilterBar, LeftPanel, RightPanel, Panels, Filmstrip, Overlays]);
+    v.extend(crate::docks::Pane::PANELS.map(Pane));
+    v.extend((0..BUILTIN.len()).map(Space));
+    v.extend([SaveSpace, ResetSpace, NewCollection, NewSmart, NewSet, ExportCollections, ImportCollections, Stack, Unstack, StackToggle, StackCover, StacksOpen, StacksClose, Pairs]);
     v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
     v.extend(SortKey::ALL.map(Sort));
     v.push(SortReverse);
@@ -250,15 +284,36 @@ pub fn label(cmd: &Cmd) -> String {
         Cmd::AutoAdvance => tr("Avance automatique"),
         Cmd::Grid => tr("Grille"),
         Cmd::Loupe => tr("Loupe"),
+        Cmd::Compare => tr("Comparaison"),
+        Cmd::Survey => tr("Ensemble"),
+        Cmd::Quick => tr("Ajouter à la collection rapide, ou retirer"),
+        Cmd::NewCollection => tr("Nouvelle collection…"),
+        Cmd::NewSmart => tr("Nouvelle collection dynamique…"),
+        Cmd::NewSet => tr("Nouvel ensemble…"),
+        Cmd::ExportCollections => tr("Exporter les collections…"),
+        Cmd::ImportCollections => tr("Importer des collections…"),
+        Cmd::Stack => tr("Empiler"),
+        Cmd::Unstack => tr("Défaire la pile"),
+        Cmd::StackToggle => tr("Ouvrir ou fermer la pile"),
+        Cmd::StackCover => tr("Mettre sur le dessus de la pile"),
+        Cmd::StacksOpen => tr("Ouvrir toutes les piles"),
+        Cmd::StacksClose => tr("Fermer toutes les piles"),
+        Cmd::Pairs => tr("Grouper les RAW et leurs JPEG"),
+        Cmd::Panels => tr("Tous les panneaux"),
+        Cmd::Pane(p) => return tf!("Panneau « {nom} »", nom = p.title()),
+        Cmd::Space(k) => return tf!("Espace « {nom} »", nom = BUILTIN.get(*k).map_or("?", |b| tr(b.1))),
+        Cmd::SaveSpace => tr("Enregistrer l'espace de travail…"),
+        Cmd::DeleteSpace(n) => return tf!("Supprimer « {nom} »", nom = n),
+        Cmd::ResetSpace => tr("Rétablir cet espace"),
         Cmd::FullScreen => tr("Plein écran"),
         Cmd::Zoom => tr("Zoom ajusté / 100 %"),
         Cmd::Bigger => tr("Agrandir les vignettes"),
         Cmd::Smaller => tr("Réduire les vignettes"),
-        Cmd::Search => tr("Rechercher par nom"),
+        Cmd::Search => tr("Rechercher partout"),
         Cmd::ClearFilters => tr("Effacer les filtres"),
         Cmd::FilterBar => tr("Barre de filtres"),
-        Cmd::LeftPanel => tr("Panneau des dossiers"),
-        Cmd::RightPanel => tr("Panneau des informations"),
+        Cmd::LeftPanel => tr("Panneaux de gauche"),
+        Cmd::RightPanel => tr("Panneaux de droite"),
         Cmd::Filmstrip => tr("Pellicule"),
         Cmd::Overlays => tr("Infos sur les photos"),
         Cmd::Sort(k) => return tf!("Trier par {critère}", critère = k.name().to_lowercase()),
@@ -281,6 +336,10 @@ pub struct MenuState {
     pub right: bool,
     pub filmstrip: bool,
     pub overlays: bool,
+    pub pairs: bool,
+    pub panes: Vec<Pane>,
+    pub spaces: Vec<String>,
+    pub space: Option<usize>,
     pub auto_advance: bool,
     pub lang: Lang,
     /// Change avec les raccourcis.
@@ -308,8 +367,15 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
     let step = |cmd: Cmd, what: &Option<String>| Entry::Item { label: what.as_ref().map_or_else(|| label(&cmd), |w| format!("{} : {w}", label(&cmd))), cmd, checked: None };
     let mut sort: Vec<Entry> = SortKey::ALL.map(|k| Entry::Item { label: k.name().into(), cmd: Cmd::Sort(k), checked: Some(st.sort.key == k) }).into();
     sort.extend([Sep, chk(Cmd::SortReverse, st.sort.descending)]);
+    let panes = Pane::PANELS.map(|p| Entry::Item { label: p.title().into(), cmd: Cmd::Pane(p), checked: Some(st.panes.contains(&p)) });
+    let mut spaces: Vec<Entry> = st.spaces.iter().enumerate().map(|(k, n)| Entry::Item { label: n.clone(), cmd: Cmd::Space(k), checked: Some(st.space == Some(k)) }).collect();
+    spaces.extend([Sep, i(Cmd::SaveSpace), i(Cmd::ResetSpace)]);
+    let own: Vec<Entry> = st.spaces.iter().skip(BUILTIN.len()).map(|n| Entry::Item { label: n.clone(), cmd: Cmd::DeleteSpace(n.clone()), checked: None }).collect();
+    if !own.is_empty() {
+        spaces.push(Entry::Sub(tr("Supprimer un espace").into(), own));
+    }
     vec![
-        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
+        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::NewCollection), i(Cmd::NewSmart), i(Cmd::NewSet), i(Cmd::ExportCollections), i(Cmd::ImportCollections), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
         (Top::Edit, tr("Édition"), vec![step(Cmd::Undo, &st.undo), step(Cmd::Redo, &st.redo), Sep, i(Cmd::SelectAll), i(Cmd::Deselect), Sep, i(Cmd::Search)]),
         (
             Top::Photo,
@@ -326,6 +392,9 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
                 i(Cmd::RotateRight),
                 Sep,
                 i(Cmd::Keywords),
+                i(Cmd::Quick),
+                Sep,
+                Entry::Sub(tr("Piles").into(), vec![i(Cmd::Stack), i(Cmd::Unstack), Sep, i(Cmd::StackToggle), i(Cmd::StackCover), Sep, i(Cmd::StacksOpen), i(Cmd::StacksClose), Sep, chk(Cmd::Pairs, st.pairs)]),
                 Sep,
                 chk(Cmd::AutoAdvance, st.auto_advance),
             ],
@@ -336,6 +405,8 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
             vec![
                 i(Cmd::Grid),
                 i(Cmd::Loupe),
+                i(Cmd::Compare),
+                i(Cmd::Survey),
                 i(Cmd::FullScreen),
                 i(Cmd::Zoom),
                 Sep,
@@ -346,8 +417,11 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
                 chk(Cmd::FilterBar, st.filter_bar),
                 i(Cmd::ClearFilters),
                 Sep,
+                Entry::Sub(tr("Panneaux").into(), panes.into()),
+                Entry::Sub(tr("Espaces de travail").into(), spaces),
                 chk(Cmd::LeftPanel, st.left),
                 chk(Cmd::RightPanel, st.right),
+                i(Cmd::Panels),
                 chk(Cmd::Filmstrip, st.filmstrip),
                 chk(Cmd::Overlays, st.overlays),
             ],

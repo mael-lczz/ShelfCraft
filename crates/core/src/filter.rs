@@ -1,9 +1,12 @@
 //! Filtres, portée et tri : les mêmes pour la barre de filtres et pour les agents.
 
 use crate::keywords::{fold, under};
+use crate::collection::CollectionId;
 use crate::model::*;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Cmp {
@@ -42,17 +45,59 @@ pub struct Filter {
     pub from: Option<i64>,
     pub to: Option<i64>,
     pub keyword: Option<String>,
+    /// Dans le nom du fichier.
     pub text: String,
+    /// Partout : nom, mots-clés, boîtier, objectif, dossier, collection. Tous les mots comptent.
+    pub query: String,
+}
+
+/// Mots de `query` trouvés ailleurs que dans la photo, un bit par mot.
+#[derive(Default)]
+pub struct Elsewhere {
+    pub folders: HashMap<FolderId, u32>,
+    pub photos: HashMap<PhotoId, u32>,
 }
 
 impl Filter {
     pub fn is_empty(&self) -> bool {
-        *self == Filter::default() || *self == Filter { text: self.text.clone(), ..Default::default() } && self.text.trim().is_empty()
+        self.text.trim().is_empty() && self.query.trim().is_empty() && Filter { text: String::new(), query: String::new(), ..self.clone() } == Filter::default()
+    }
+
+    /// Mots cherchés partout, comparables.
+    pub fn query_words(&self) -> Vec<String> {
+        fold(&self.query).split_whitespace().take(32).map(String::from).collect()
     }
 
     /// Prépare le texte cherché une seule fois pour toutes les photos.
     pub fn matcher(&self) -> impl Fn(&Photo) -> bool + '_ {
+        self.matcher_with(Elsewhere::default())
+    }
+
+    pub fn matcher_with(&self, e: Elsewhere) -> impl Fn(&Photo) -> bool + '_ {
         let words: Vec<String> = fold(&self.text).split_whitespace().map(String::from).collect();
+        let query = self.query_words();
+        let every = query.iter().enumerate().fold(0u32, |m, (k, _)| m | 1 << k);
+        // Boîtiers et mots-clés se répètent : chacun n'est comparé qu'une fois.
+        let seen: RefCell<HashMap<String, u32>> = RefCell::default();
+        let mask = move |t: &str| found(&query, &fold(t));
+        let shared = move |t: &str, mask: &dyn Fn(&str) -> u32| {
+            if let Some(m) = seen.borrow().get(t) {
+                return *m;
+            }
+            let m = mask(t);
+            seen.borrow_mut().insert(t.into(), m);
+            m
+        };
+        let everywhere = move |p: &Photo| {
+            let mut m = e.folders.get(&p.folder).copied().unwrap_or(0) | e.photos.get(&p.id).copied().unwrap_or(0);
+            for t in [&p.shot.camera, &p.shot.lens].into_iter().flatten() {
+                m |= shared(t, &mask);
+            }
+            for k in &p.marks.keywords {
+                m |= shared(k, &mask);
+            }
+            m == every || m | mask(&p.name) == every
+        };
         move |p| {
             let m = &p.marks;
             if let Some((c, n)) = self.rating {
@@ -78,8 +123,14 @@ impl Filter {
                     let name = fold(&p.name);
                     words.iter().all(|w| name.contains(w))
                 })
+                && (every == 0 || everywhere(p))
         }
     }
+}
+
+/// Un bit par mot trouvé dans `text`, déjà comparable (`fold`).
+pub fn found(words: &[String], text: &str) -> u32 {
+    words.iter().enumerate().fold(0, |m, (k, w)| if text.contains(w.as_str()) { m | 1 << k } else { m })
 }
 
 /// Photos regardées.
@@ -94,6 +145,8 @@ pub enum Scope {
     /// Photos des imports des 30 derniers jours.
     Recent,
     Import(i64),
+    /// Une collection ; un ensemble réunit tout ce qu'il contient.
+    Collection(CollectionId),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +194,8 @@ impl Sort {
     }
 }
 
-fn when(p: &Photo) -> i64 {
+/// Date de prise de vue ou, à défaut, celle du fichier.
+pub fn when(p: &Photo) -> i64 {
     p.shot.taken.unwrap_or(p.mtime / 1_000_000_000)
 }
 
@@ -211,6 +265,12 @@ pub(crate) mod tests {
         assert!(ok(Filter { keyword: Some("paris".into()), camera: Some("DC-S5M2".into()), ..Default::default() }));
         assert!(!ok(Filter { lens: Some("x".into()), ..Default::default() }));
         assert!(ok(Filter { from: Some(1000), to: Some(1000), ..Default::default() }) && !ok(Filter { to: Some(999), ..Default::default() }));
+        let q = |q: &str| ok(Filter { query: q.into(), ..Default::default() });
+        assert!(q("paris s5m2 ete") && q("LIEU") && !q("paris lyon") && q("  "));
+        let f = Filter { query: "vacances paris".into(), ..Default::default() };
+        assert!(!f.matcher()(&p) && !f.is_empty());
+        assert!(f.matcher_with(Elsewhere { folders: HashMap::from([(1, 1)]), ..Default::default() })(&p));
+        assert!(f.matcher_with(Elsewhere { photos: HashMap::from([(1, 1)]), ..Default::default() })(&p));
         assert!(Filter { text: "  ".into(), ..Default::default() }.is_empty() && !Filter { text: "a".into(), ..Default::default() }.is_empty());
     }
 

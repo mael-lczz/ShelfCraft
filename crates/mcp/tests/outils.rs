@@ -51,7 +51,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "undo"], "aucun outil ne supprime ni ne déplace");
+    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "undo"], "aucun outil ne supprime ni ne déplace une photo");
 
     let lib = &call(&mut s, "get_library", json!({})).unwrap()[0];
     assert_eq!(lib["photos"], 4);
@@ -97,6 +97,49 @@ fn par_le_canal_de_l_app() {
     let r = s.message(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_photos", "arguments": {}}})).unwrap();
     assert!(r["error"].is_object());
     assert!(tools::call(&engine, "delete_photos", &json!({})).is_err());
+
+    // Collections, recherche partout et piles.
+    let id = |v: &Value| v["id"].as_i64().unwrap();
+    let set = id(&call(&mut s, "edit_collection", json!({"name": "2026", "kind": "set"})).unwrap()[0]);
+    let album = id(&call(&mut s, "edit_collection", json!({"name": "À imprimer", "parent_id": set})).unwrap()[0]);
+    let r = &call(&mut s, "fill_collection", json!({"collection_id": album, "photo_ids": [ids[0], ids[1]]})).unwrap()[0];
+    assert_eq!((r["changed"].as_u64(), r["photos"].as_u64()), (Some(2), Some(2)));
+    let smart = &call(&mut s, "edit_collection", json!({"name": "Deux", "criteria": {"rating_min": 2, "rating_max": 2}})).unwrap()[0];
+    assert_eq!((smart["kind"].as_str(), smart["photos"].as_u64(), smart["criteria"]["rating_min"].as_u64()), (Some("smart"), Some(1), Some(2)));
+    let r = &call(&mut s, "edit_collection", json!({"collection_id": id(smart), "criteria": {"query": "img"}})).unwrap()[0];
+    assert_eq!((r["photos"].as_u64(), r["name"].as_str()), (Some(4), Some("Deux")));
+    let list = &call(&mut s, "list_collections", json!({})).unwrap()[0];
+    assert_eq!(list["collections"].as_array().unwrap().len(), 4);
+    let total = |s: &mut Server, a: Value| call(s, "search_photos", a).unwrap()[0]["total"].as_u64().unwrap();
+    assert_eq!(total(&mut s, json!({"collection_id": set})), 2);
+    assert_eq!(total(&mut s, json!({"query": "imprimer"})), 2);
+    assert_eq!(total(&mut s, json!({"query": "img_3 mer"})), 1);
+    let full = &call(&mut s, "get_photos", json!({"photo_ids": [ids[0]]})).unwrap()[0]["photos"][0];
+    assert_eq!(full["collections"].as_array().map(Vec::len), Some(1), "{full}");
+    let r = &call(&mut s, "stack_photos", json!({"photo_ids": [ids[1], ids[0]], "action": "stack"})).unwrap()[0];
+    assert_eq!(r["photos"][0]["stack"]["photo_ids"], json!([ids[1], ids[0]]));
+    call(&mut s, "stack_photos", json!({"photo_ids": [ids[0]], "action": "cover"})).unwrap();
+    call(&mut s, "stack_photos", json!({"photo_ids": [ids[0]], "action": "unstack"})).unwrap();
+    for (tool, args) in [
+        ("stack_photos", json!({"photo_ids": [ids[0]], "action": "unstack"})),
+        ("stack_photos", json!({"photo_ids": [ids[0], ids[1]], "action": "pile"})),
+        ("fill_collection", json!({"collection_id": id(smart), "photo_ids": [ids[0]]})),
+        ("fill_collection", json!({"collection_id": 999, "photo_ids": [ids[0]]})),
+        ("edit_collection", json!({"name": " "})),
+        ("edit_collection", json!({"name": "x", "kind": "album", "criteria": {"rating_min": 1}})),
+        ("edit_collection", json!({"collection_id": set, "parent_id": set})),
+        ("search_photos", json!({"collection_id": 999})),
+        ("delete_collection", json!({"collection_id": album})),
+    ] {
+        assert!(call(&mut s, tool, args.clone()).is_err(), "{tool} {args}");
+    }
+    // Supprimer attend l'accord : la demande seule ne fait rien.
+    engine.can_confirm(true);
+    let r = &call(&mut s, "delete_collection", json!({"collection_id": album})).unwrap()[0];
+    assert_eq!(r["status"], "waiting_for_user");
+    assert!(engine.library().collection(album).is_some());
+    assert_eq!(engine.requests().len(), 1);
+    engine.can_confirm(false);
 
     // Import : l'agent propose, l'utilisateur décide.
     let (card, dest) = (dir.join("Carte"), dir.join("Photos/Import"));

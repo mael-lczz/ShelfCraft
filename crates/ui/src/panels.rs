@@ -5,7 +5,7 @@ use crate::commands::{self, Cmd, Entry};
 use crate::dialogs::Dialog;
 use crate::theme;
 use crate::widgets::*;
-use egui::{Align, Align2, Color32, Frame, Layout, Margin, Panel, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, Frame, Layout, Margin, Panel, Rect, RichText, Sense, Stroke, TextEdit, Ui, pos2, vec2};
 use shelfcraft_core::settings::XmpMode;
 use shelfcraft_core::*;
 use shelfcraft_engine::Change;
@@ -57,16 +57,39 @@ impl App {
                 ui.add_space(6.0);
                 self.cmd_button(ui, "layout-grid", 15.0, self.mode == Mode::Grid, Cmd::Grid);
                 self.cmd_button(ui, "sh-loupe", 16.0, self.mode == Mode::Loupe, Cmd::Loupe);
+                self.cmd_button(ui, "sh-compare", 16.0, self.mode == Mode::Compare, Cmd::Compare);
+                self.cmd_button(ui, "sh-survey", 16.0, self.mode == Mode::Survey, Cmd::Survey);
                 self.cmd_button(ui, "maximize-2", 14.0, false, Cmd::FullScreen);
                 ui.add_space(6.0);
                 self.cmd_button(ui, "undo-2", 14.0, false, Cmd::Undo);
                 self.cmd_button(ui, "redo-2", 14.0, false, Cmd::Redo);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.cmd_button(ui, "sh-panel-right", 16.0, self.settings.right, Cmd::RightPanel);
+                    self.cmd_button(ui, "sh-panel-right", 16.0, self.side_on(1), Cmd::RightPanel);
                     self.cmd_button(ui, "sh-strip", 16.0, self.settings.filmstrip, Cmd::Filmstrip);
-                    self.cmd_button(ui, "sh-panel-left", 16.0, self.settings.left, Cmd::LeftPanel);
+                    self.cmd_button(ui, "sh-panel-left", 16.0, self.side_on(0), Cmd::LeftPanel);
                     self.cmd_button(ui, "sh-filter", 15.0, self.settings.filter_bar, Cmd::FilterBar);
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
+                    let names = self.space_names();
+                    let now = self.space_index();
+                    let mut space = None;
+                    let r = egui::ComboBox::from_id_salt("space").width(110.0).selected_text(RichText::new(now.and_then(|k| names.get(k)).map_or(tr("Espace"), String::as_str)).size(12.5)).show_ui(ui, |ui| {
+                        for (k, n) in names.iter().enumerate() {
+                            if ui.selectable_label(now == Some(k), n).clicked() {
+                                space = Some(Cmd::Space(k));
+                            }
+                        }
+                        ui.separator();
+                        for c in [Cmd::SaveSpace, Cmd::ResetSpace] {
+                            if ui.selectable_label(false, commands::label(&c)).clicked() {
+                                space = Some(c);
+                            }
+                        }
+                    });
+                    r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("Espace de travail")));
+                    if let Some(c) = space {
+                        self.run(&ui.ctx().clone(), c);
+                    }
+                    ui.add_space(4.0);
                     let down = self.settings.sort.descending;
                     if self.icon_button(ui, if down { "sh-sort-down" } else { "sh-sort-up" }, 15.0, false, &commands::label(&Cmd::SortReverse)).clicked() {
                         self.run(&ui.ctx().clone(), Cmd::SortReverse);
@@ -192,29 +215,24 @@ impl App {
 
     // --- Dossiers --------------------------------------------------------------------------------
 
-    pub fn left_panel(&mut self, ui: &mut Ui) {
-        let frame = Frame::new().fill(theme::panel()).inner_margin(Margin::symmetric(6, 6));
-        Panel::left("folders").default_size(236.0).size_range(170.0..=420.0).frame(frame).show(ui, |ui| {
-            ScrollArea::vertical().id_salt("tree").auto_shrink([false, false]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                let (total, missing) = (self.facets.total, self.facets.missing);
-                if self.row(ui, 0, "sh-photos", tr("Toutes les photos"), Some(total), self.scope == Scope::All, None, false).clicked() {
-                    self.look_at(Scope::All);
-                }
-                if missing > 0 && self.row(ui, 0, "sh-missing", tr("Photos manquantes"), Some(missing), self.scope == Scope::Missing, None, false).clicked() {
-                    self.look_at(Scope::Missing);
-                }
-                self.recent_imports(ui);
-                let tree = self.tree();
-                for v in &tree {
-                    self.volume(ui, v);
-                }
-                ui.add_space(8.0);
-                if ui.add(egui::Button::new(RichText::new(tr("Ajouter un dossier…")).size(12.5)).min_size(vec2(ui.available_width(), 24.0))).clicked() {
-                    self.add_folder();
-                }
-            });
-        });
+    pub fn folders_panel(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let (total, missing) = (self.facets.total, self.facets.missing);
+        if self.row(ui, 0, "sh-photos", tr("Toutes les photos"), Some(total), self.scope == Scope::All, None, false).clicked() {
+            self.look_at(Scope::All);
+        }
+        if missing > 0 && self.row(ui, 0, "sh-missing", tr("Photos manquantes"), Some(missing), self.scope == Scope::Missing, None, false).clicked() {
+            self.look_at(Scope::Missing);
+        }
+        self.recent_imports(ui);
+        let tree = self.tree();
+        for v in &tree {
+            self.volume(ui, v);
+        }
+        ui.add_space(8.0);
+        if ui.add(egui::Button::new(RichText::new(tr("Ajouter un dossier…")).size(12.5)).min_size(vec2(ui.available_width(), 24.0))).clicked() {
+            self.add_folder();
+        }
     }
 
     /// Volumes, dossiers suivis et leurs sous-dossiers.
@@ -395,7 +413,7 @@ impl App {
     }
 
     /// Ligne d'arborescence. `open` : flèche de repli.
-    fn row(&mut self, ui: &mut Ui, depth: usize, icon: &str, name: &str, count: Option<usize>, on: bool, open: Option<bool>, dim: bool) -> egui::Response {
+    pub fn row(&mut self, ui: &mut Ui, depth: usize, icon: &str, name: &str, count: Option<usize>, on: bool, open: Option<bool>, dim: bool) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 23.0), Sense::click());
         if on || resp.hovered() {
             ui.painter().rect_filled(r, 4.0, if on { theme::selected() } else { theme::hover() });
@@ -416,28 +434,25 @@ impl App {
 
     // --- Informations ----------------------------------------------------------------------------
 
-    pub fn right_panel(&mut self, ui: &mut Ui) {
-        let frame = Frame::new().fill(theme::panel()).inner_margin(Margin::symmetric(12, 8));
-        Panel::right("info").default_size(272.0).size_range(230.0..=420.0).frame(frame).show(ui, |ui| {
-            ScrollArea::vertical().id_salt("info").auto_shrink([false, false]).show(ui, |ui| {
-                let Some(id) = self.active else {
-                    faint(ui, tr("Aucune photo choisie."));
-                    return;
-                };
-                let Some((p, place, offline)) = ({
-                    let lib = self.engine.library();
-                    lib.get(id).map(|p| (p.clone(), lib.folder_path(p.folder), lib.is_offline(p)))
-                }) else {
-                    return;
-                };
-                self.histogram(ui, &p);
-                self.marks_panel(ui, &p);
-                divider(ui);
-                self.keywords_panel(ui);
-                divider(ui);
-                self.details(ui, &p, place, offline);
-            });
-        });
+    fn shown_photo(&self, ui: &mut Ui) -> Option<Photo> {
+        let p = self.active.and_then(|id| self.engine.library().get(id).cloned());
+        if p.is_none() {
+            faint(ui, tr("Aucune photo choisie."));
+        }
+        p
+    }
+
+    pub fn rating_panel(&mut self, ui: &mut Ui) {
+        if let Some(p) = self.shown_photo(ui) {
+            self.histogram(ui, &p);
+            self.marks_panel(ui, &p);
+        }
+    }
+
+    pub fn metadata_panel(&mut self, ui: &mut Ui) {
+        if let Some(p) = self.shown_photo(ui) {
+            self.details(ui, &p);
+        }
     }
 
     fn histogram(&mut self, ui: &mut Ui, p: &Photo) {
@@ -499,14 +514,17 @@ impl App {
         });
     }
 
-    fn keywords_panel(&mut self, ui: &mut Ui) {
-        section(ui, tr("Mots-clés"));
+    pub fn keywords_panel(&mut self, ui: &mut Ui) {
+        if self.active.is_none() {
+            return faint(ui, tr("Aucune photo choisie."));
+        }
         // Mots de la sélection, avec le nombre de photos qui les portent.
         let mut words: std::collections::BTreeMap<String, usize> = Default::default();
-        let n = self.selected.len();
+        let chosen = self.targets();
+        let n = chosen.len();
         {
             let lib = self.engine.library();
-            for k in self.selected.iter().filter_map(|i| lib.get(*i)).flat_map(|p| &p.marks.keywords) {
+            for k in chosen.iter().filter_map(|i| lib.get(*i)).flat_map(|p| &p.marks.keywords) {
                 *words.entry(k.clone()).or_default() += 1;
             }
         }
@@ -578,12 +596,14 @@ impl App {
             self.add_keywords(&ui.ctx().clone(), &t);
             e.request_focus();
         }
-        if self.selected.len() > 1 {
-            faint(ui, &tn!(self.selected.len(), "Pour la photo choisie", "Pour les {n} photos choisies"));
+        let n = self.targets().len();
+        if n > 1 {
+            faint(ui, &tn!(n, "Pour la photo choisie", "Pour les {n} photos choisies"));
         }
     }
 
-    fn details(&mut self, ui: &mut Ui, p: &Photo, place: Option<std::path::PathBuf>, offline: bool) {
+    fn details(&mut self, ui: &mut Ui, p: &Photo) {
+        let offline = self.engine.library().is_offline(p);
         for (on, icon, text) in [
             (p.missing, "sh-missing", tr("Fichier introuvable à cet endroit.").to_string()),
             (offline, "sh-plug-off", tr("Hors ligne : rebranche son disque pour l'ouvrir.").into()),
@@ -600,36 +620,14 @@ impl App {
         if p.missing && ui.button(tr("Localiser le dossier…")).clicked() {
             self.locate(p.folder);
         }
-        section(ui, tr("Prise de vue"));
-        let s = &p.shot;
-        let lang = i18n::ui();
-        let ev = s.ev.map(|e| if e.abs() < 0.05 { "0 EV".into() } else { format!("{}{} EV", if e > 0.0 { "+" } else { "−" }, lang.number(e.abs() as f64, 1)) });
-        line(ui, tr("Boîtier"), s.camera.as_deref().map(String::from));
-        line(ui, tr("Objectif"), s.lens.as_deref().map(String::from));
-        line(ui, tr("Focale"), s.focal_text());
-        line(ui, tr("Ouverture"), s.aperture_text());
-        line(ui, tr("Vitesse"), s.shutter_text());
-        line(ui, tr("Sensibilité"), s.iso_text());
-        line(ui, tr("Correction"), ev);
-        line(ui, tr("Date"), s.taken.map(|t| date::show(t, true)));
-        if let Some((lat, lon)) = s.gps {
-            let side = |v: f64, a: &str, b: &str| format!("{}° {}", lang.number(v.abs(), 5), if v >= 0.0 { a } else { b });
-            line(ui, tr("GPS"), Some(format!("{}\n{}", side(lat, "N", "S"), side(lon, "E", "O"))));
+        let around = self.around(p.id);
+        for f in self.settings.fields.clone() {
+            line(ui, f.name(), f.text(p, &around));
         }
-        section(ui, tr("Fichier"));
-        line(ui, tr("Nom"), Some(p.name.clone()));
-        line(ui, tr("Type"), Some(p.kind.name().into()));
-        let (w, h) = p.upright();
-        if w > 0 {
-            line(ui, tr("Dimensions"), Some(format!("{w} × {h}  ({} Mpx)", lang.number(w as f64 * h as f64 / 1e6, 1))));
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new(RichText::new(tr("Choisir les infos…")).size(12.0)).min_size(vec2(ui.available_width(), 22.0))).clicked() {
+            self.open_settings(crate::settings::Page::Info);
         }
-        // Le RAW n'est pas développé : on montre l'image que l'appareil y a rangée.
-        let v = s.preview;
-        if p.kind.is_raw() && v.0 > 0 && v.0.max(v.1) * 10 < w.max(h) * 9 {
-            line(ui, tr("Aperçu intégré"), Some(format!("{} × {}", v.0, v.1)));
-        }
-        line(ui, tr("Taille"), Some(tf!("{n} Mo", n = lang.number(p.size as f64 / 1e6, 1))));
-        line(ui, tr("Dossier"), place.map(|d| d.display().to_string()));
     }
 }
 

@@ -3,7 +3,7 @@
 use shelfcraft_core::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub struct Library {
@@ -11,7 +11,7 @@ pub struct Library {
     at: HashMap<PhotoId, usize>,
     pub synced: HashMap<PhotoId, Synced>,
     /// Photos de chaque dossier, par nom de fichier.
-    places: HashMap<FolderId, BTreeMap<String, PhotoId>>,
+    pub(crate) places: HashMap<FolderId, BTreeMap<String, PhotoId>>,
     pub folders: HashMap<FolderId, Folder>,
     folder_at: HashMap<(String, String), FolderId>,
     pub sources: Vec<Source>,
@@ -23,6 +23,19 @@ pub struct Library {
     pub imported: HashMap<PhotoId, i64>,
     /// Empreintes des photos importées un jour, même retirées depuis.
     pub prints: HashSet<u64>,
+    /// Collections, et photos de chaque album.
+    pub collections: BTreeMap<CollectionId, Collection>,
+    pub members: HashMap<CollectionId, HashSet<PhotoId>>,
+    pub(crate) last_collection: CollectionId,
+    /// Piles faites à la main, et la pile de chaque photo.
+    pub stacks: BTreeMap<StackId, Stack>,
+    pub(crate) stacked: HashMap<PhotoId, StackId>,
+    pub(crate) last_stack: StackId,
+    /// Paires RAW + JPEG ouvertes, par leur première photo.
+    pub(crate) open_pairs: HashSet<PhotoId>,
+    pub(crate) pairs: Mutex<(u64, Arc<crate::organize::Pairs>)>,
+    /// Change quand un fichier arrive, part ou bouge.
+    pub(crate) shape: u64,
     names: HashSet<Arc<str>>,
     last_photo: PhotoId,
     last_folder: FolderId,
@@ -49,6 +62,21 @@ impl Library {
             }
         }
         s.prints.remove(&0);
+        s.last_collection = l.collections.iter().map(|c| c.id).max().unwrap_or(QUICK);
+        s.collections = l.collections.into_iter().map(|c| (c.id, c)).collect();
+        for (c, p) in l.members {
+            if s.at.contains_key(&p) && (c == QUICK || s.collections.contains_key(&c)) {
+                s.members.entry(c).or_default().insert(p);
+            }
+        }
+        s.last_stack = l.stacks.iter().map(|c| c.id).max().unwrap_or(0);
+        for k in l.stacks {
+            let photos: Arc<[PhotoId]> = k.photos.iter().copied().filter(|p| s.at.contains_key(p)).collect();
+            if photos.len() > 1 {
+                s.stacked.extend(photos.iter().map(|p| (*p, k.id)));
+                s.stacks.insert(k.id, Stack { photos, ..k });
+            }
+        }
         s.refresh_active();
         s
     }
@@ -82,6 +110,9 @@ impl Library {
     pub fn insert(&mut self, p: Photo) {
         self.rev += 1;
         self.last_photo = self.last_photo.max(p.id);
+        if self.get(p.id).is_none_or(|o| o.folder != p.folder || o.name != p.name) {
+            self.shape += 1;
+        }
         self.places.entry(p.folder).or_default().insert(p.name.clone(), p.id);
         match self.at.get(&p.id) {
             Some(k) => self.photos[*k] = p,
@@ -94,6 +125,7 @@ impl Library {
     pub fn remove(&mut self, id: PhotoId) -> Option<(Photo, Synced)> {
         let k = self.at.remove(&id)?;
         self.rev += 1;
+        self.shape += 1;
         let p = self.photos.swap_remove(k);
         if let Some(m) = self.photos.get(k) {
             self.at.insert(m.id, k);
@@ -112,6 +144,7 @@ impl Library {
     pub fn relocate(&mut self, id: PhotoId, folder: FolderId, name: &str) {
         let Some(mut p) = self.get(id).cloned() else { return };
         self.unplace(&p);
+        self.shape += 1;
         p.folder = folder;
         p.name = name.into();
         p.missing = false;
@@ -196,14 +229,12 @@ impl Library {
 
     pub fn in_scope<'a>(&'a self, scope: &Scope) -> impl Fn(&Photo) -> bool + 'a {
         let folders: Option<HashSet<FolderId>> = match scope {
-            Scope::All | Scope::Missing | Scope::Recent | Scope::Import(_) => None,
+            Scope::All | Scope::Missing | Scope::Recent | Scope::Import(_) | Scope::Collection(_) => None,
             Scope::Volume(v) => Some(self.folders.values().filter(|f| f.volume == *v).map(|f| f.id).collect()),
-            Scope::Folder(id) => Some(match self.folders.get(id) {
-                Some(root) => self.folders.values().filter(|f| f.volume == root.volume && path_under(&f.path, &root.path)).map(|f| f.id).collect(),
-                None => HashSet::new(),
-            }),
+            Scope::Folder(id) => Some(self.folder_tree(*id)),
         };
         let missing = *scope == Scope::Missing;
+        let collection = if let Scope::Collection(id) = scope { Some(self.in_collection(*id)) } else { None };
         let imports: Option<HashSet<i64>> = match scope {
             Scope::Recent => {
                 let since = date::now() - import::RECENT;
@@ -212,11 +243,17 @@ impl Library {
             Scope::Import(id) => Some(HashSet::from([*id])),
             _ => None,
         };
-        move |p| (!missing || p.missing) && imports.as_ref().is_none_or(|l| self.imported.get(&p.id).is_some_and(|i| l.contains(i))) && folders.as_ref().is_none_or(|f| f.contains(&p.folder))
+        move |p| (!missing || p.missing) && imports.as_ref().is_none_or(|l| self.imported.get(&p.id).is_some_and(|i| l.contains(i))) && folders.as_ref().is_none_or(|f| f.contains(&p.folder)) && collection.as_ref().is_none_or(|c| c(p))
+    }
+
+    /// Un dossier et ses sous-dossiers.
+    pub fn folder_tree(&self, id: FolderId) -> HashSet<FolderId> {
+        let Some(root) = self.folders.get(&id) else { return HashSet::new() };
+        self.folders.values().filter(|f| f.volume == root.volume && path_under(&f.path, &root.path)).map(|f| f.id).collect()
     }
 
     pub fn view(&self, scope: &Scope, filter: &Filter, sort: Sort) -> Vec<PhotoId> {
-        let (scope, ok) = (self.in_scope(scope), filter.matcher());
+        let (scope, ok) = (self.in_scope(scope), filter.matcher_with(self.elsewhere(filter, true)));
         let mut v: Vec<&Photo> = self.visible().filter(|p| scope(p) && ok(p)).collect();
         v.sort_unstable_by(|a, b| sort.compare(a, b));
         v.into_iter().map(|p| p.id).collect()

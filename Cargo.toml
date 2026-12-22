@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*", "xtask"]
 default-members = ["apps/shelfcraft"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -48,6 +48,7 @@ toml_edit = "0.25"
 blake3 = "1"
 egui = { version = "0.37", default-features = false }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui_dock = { version = "0.22", features = ["serde"] }
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot", "eframe"] }
 rfd = "0.18"
 muda = { version = "0.22", default-features = false }

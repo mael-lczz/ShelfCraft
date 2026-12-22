@@ -559,3 +559,103 @@ fn indexer_sur_place() {
     assert!(b.e().library().visible().all(|p| p.marks.keywords == ["disque"]));
     assert_eq!(originals(&c), before);
 }
+
+#[test]
+fn collections_piles_et_recherche() {
+    let mut b = Bench::new("collections");
+    let p = b.photos();
+    for k in 0..5 {
+        b.jpeg(&format!("Été 2026/p{k}.jpg"), k * 40);
+    }
+    b.jpeg("IMG_1.JPG", 3);
+    std::fs::write(p.join("IMG_1.CR3"), b"faux raw").unwrap();
+    let before = originals(&p);
+    b.e().add_source(&p, false).unwrap();
+    b.indexed(7);
+    let ids: Vec<PhotoId> = (0..5).map(|k| b.id(&format!("p{k}.jpg"))).collect();
+    let view = |b: &Bench, s: Scope| b.e().library().view(&s, &Filter::default(), Sort { key: SortKey::Name, descending: false });
+    let e = b.e();
+
+    // Un ensemble, un album dedans, une collection dynamique, la rapide.
+    let set = e.create_collection("Voyages", None, Content::Set, &[], false).unwrap();
+    let album = e.create_collection(" Rome ", Some(set), Content::Album, &ids[..2], false).unwrap();
+    assert!(e.create_collection("  ", None, Content::Album, &[], false).is_err());
+    assert!(e.create_collection("x", Some(album), Content::Album, &[], false).is_err(), "un album ne contient pas de collection");
+    let folder = b.photo("p0.jpg").folder;
+    let smart = Smart { filter: Filter { rating: Some((Cmp::AtLeast, 4)), ..Default::default() }, folder: Some(folder) };
+    let smart = e.create_collection("Meilleures", None, Content::Smart(smart), &[], false).unwrap();
+    assert!(view(&b, Scope::Collection(smart)).is_empty());
+    e.mark(&[ids[3], b.id("IMG_1.JPG")], &Change::Rating(5), false);
+    assert_eq!(view(&b, Scope::Collection(smart)), [ids[3]], "se met à jour, dans son dossier seulement");
+    assert!(e.collect(smart, &ids, true, false).is_err());
+    assert_eq!(e.collect(QUICK, &[ids[4], ids[4]], true, false), Ok(1));
+    assert_eq!(e.collect(album, &ids[..3], true, false), Ok(1), "déjà dedans : pas compté");
+    assert_eq!(view(&b, Scope::Collection(set)), ids[..3]);
+    let c = e.library().collection(set).unwrap();
+    assert!(e.edit_collection(Collection { parent: Some(set), ..c }, false).is_err(), "pas dans lui-même");
+
+    // Recherche globale : dossier, collection, nom, dans n'importe quel ordre.
+    let find = |q: &str| b.e().library().view(&Scope::All, &Filter { query: q.into(), ..Default::default() }, Sort { key: SortKey::Name, descending: false });
+    assert_eq!(find("ete"), ids);
+    assert_eq!(find("rome p1"), [ids[1]]);
+    assert_eq!(find("voyages"), ids[..3]);
+    assert_eq!(find("rapide"), [ids[4]]);
+    assert!(find("rome img").is_empty());
+
+    // Supprimer l'ensemble emporte l'album, jamais les photos ; annuler rend tout.
+    assert!(e.delete_collection(set, false));
+    assert!(e.library().collection(album).is_none() && e.library().visible().count() == 7);
+    e.undo().unwrap();
+    assert_eq!(view(&b, Scope::Collection(album)), ids[..3]);
+
+    // Échange : relu ici, tout revient en double ; annuler le retire.
+    let json = e.export_collections().unwrap();
+    assert_eq!(e.import_collections(&json), Ok((4, 0)));
+    assert_eq!(e.library().collections.len(), 7);
+    let copy = e.library().collections.values().filter(|c| c.name == "Rome").map(|c| c.id).max().unwrap();
+    assert_eq!(view(&b, Scope::Collection(copy)), ids[..3]);
+    e.undo().unwrap();
+    assert_eq!(e.library().collections.len(), 3);
+    assert!(e.import_collections("{}").is_err() && e.import_collections("non").is_err());
+
+    // Piles : la paire toute seule, puis une pile à la main.
+    let stacked = |b: &Bench, pairs| b.e().library().view_stacked(&Scope::All, &Filter::default(), Sort { key: SortKey::Name, descending: false }, pairs);
+    let (raw, jpg) = (b.id("IMG_1.CR3"), b.id("IMG_1.JPG"));
+    assert_eq!((stacked(&b, false).len(), stacked(&b, true).len()), (7, 6));
+    assert!(stacked(&b, true).contains(&raw) && !stacked(&b, true).contains(&jpg));
+    e.open_stacks(Some(&[raw]), true, true);
+    assert_eq!(stacked(&b, true)[..2], [raw, jpg]);
+    e.open_stacks(None, false, true);
+    e.cover(jpg, true, false).unwrap();
+    assert!(stacked(&b, false).contains(&jpg) && !stacked(&b, false).contains(&raw), "la couverture choisie, même sans les paires");
+    assert!(e.stack(&ids[..1], true, false).is_err());
+    e.stack(&[ids[2], ids[0]], true, false).unwrap();
+    assert_eq!(stacked(&b, true), [jpg, ids[1], ids[2], ids[3], ids[4]]);
+    // Fermée, la pile montre ce que le filtre laisse voir.
+    let only = Filter { text: "p0".into(), ..Default::default() };
+    assert_eq!(e.library().view_stacked(&Scope::All, &only, Sort::default(), true), [ids[0]]);
+    // Empiler deux piles les réunit, et s'annule.
+    e.stack(&[ids[4], ids[0]], true, true).unwrap();
+    assert_eq!(e.library().stacks.len(), 2);
+    assert_eq!(e.library().group(ids[0], None).unwrap().photos[..], [ids[4], ids[0], ids[2]]);
+    assert!(e.undo_agent().is_ok());
+    assert_eq!(e.library().group(ids[0], None).unwrap().photos[..], [ids[2], ids[0]]);
+
+    // Une photo oubliée puis rendue retrouve sa pile et ses albums, même après une relance.
+    let away = b.dir.join("ailleurs/p0.jpg");
+    std::fs::rename(p.join("Été 2026/p0.jpg"), &away).unwrap();
+    b.wait("manquante", |e| e.library().get(ids[0]).unwrap().missing);
+    assert_eq!(e.forget_missing(&[ids[0]]), 1);
+    e.undo().unwrap();
+    std::fs::rename(&away, p.join("Été 2026/p0.jpg")).unwrap();
+    b.wait("revenue", |e| e.library().visible().filter(|p| !p.missing).count() == 7);
+    b.open();
+    b.indexed(7);
+    assert_eq!(view(&b, Scope::Collection(set)), ids[..3]);
+    assert_eq!(view(&b, Scope::Collection(QUICK)), [ids[4]]);
+    assert_eq!(view(&b, Scope::Collection(smart)), [ids[3]]);
+    assert_eq!(b.e().library().group(ids[0], None).unwrap().photos[..], [ids[2], ids[0]]);
+    assert_eq!(b.e().unstack(&[ids[0], jpg], false), 2);
+    assert_eq!(stacked(&b, true).len(), 6);
+    assert_eq!(originals(&p), before);
+}

@@ -6,7 +6,7 @@ use crate::theme;
 use crate::widgets::*;
 use egui::{Align, Frame, Key, Layout, Margin, Modal, Modifiers, RichText, Stroke, Ui, vec2};
 use shelfcraft_core::{ImportMode, OnPlug, PhotoId, tf, tn, tr};
-use shelfcraft_engine::{Ask, Mounted};
+use shelfcraft_engine::{Ask, Mounted, Request};
 use std::time::Duration;
 
 pub enum Dialog {
@@ -23,6 +23,11 @@ pub enum Dialog {
     /// Un agent propose un import.
     AgentImport(Box<Ask>),
     QuitImport,
+    Collection(Box<crate::collections::Draft>),
+    /// Nom de l'espace de travail à enregistrer.
+    SaveSpace(String),
+    /// Un agent demande une action qui a besoin d'un accord.
+    AgentAsk(Request),
 }
 
 impl App {
@@ -34,7 +39,11 @@ impl App {
         // Les dialogues ouverts pendant l'affichage passent au-dessus de celui-ci.
         let depth = self.dialogs.len();
         let max = ctx.content_rect().width() - 60.0;
-        let width = if matches!(d, Dialog::Settings(_)) { max.min(760.0) } else { max.min(430.0) };
+        let width = match &d {
+            Dialog::Settings(_) => max.min(760.0),
+            Dialog::Collection(c) if matches!(c.content, shelfcraft_core::Content::Smart(_)) => max.min(640.0),
+            _ => max.min(430.0),
+        };
         let mut close = esc;
         Modal::new(egui::Id::unique(("dialog", std::mem::discriminant(&d)))).frame(frame).show(ctx, |ui| {
             ui.set_width(width);
@@ -180,6 +189,37 @@ impl App {
                         None => {}
                     }
                     close |= done.is_some();
+                }
+                Dialog::Collection(d) => close |= self.collection_body(ui, d, enter),
+                Dialog::SaveSpace(name) => {
+                    ui.heading(tr("Enregistrer l'espace de travail"));
+                    faint(ui, tr("La place et la taille des panneaux. Le même nom remplace l'ancien."));
+                    let e = ui.add(egui::TextEdit::singleline(name).id(egui::Id::unique("space-name")).hint_text(tr("Nom")).desired_width(f32::INFINITY));
+                    if !e.has_focus() && !e.lost_focus() {
+                        e.request_focus();
+                    }
+                    buttons(ui, &mut |ui| {
+                        if (primary(ui, tr("Enregistrer")) || enter) && !name.trim().is_empty() {
+                            self.save_space(name);
+                            close = true;
+                        }
+                        close |= ui.button(tr("Annuler")).clicked();
+                    });
+                }
+                Dialog::AgentAsk(Request::DropCollection(id)) => {
+                    let name = self.engine.library().collection(*id).map(|c| c.name);
+                    ui.heading(tr("Un agent IA demande ton accord"));
+                    ui.label(tf!("Supprimer la collection « {nom} » ?", nom = name.as_deref().unwrap_or("?")));
+                    faint(ui, tr("Les photos restent dans la bibliothèque, et ⌘Z annule."));
+                    buttons(ui, &mut |ui| {
+                        // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
+                        if primary(ui, tr("Supprimer")) {
+                            self.engine.delete_collection(*id, true);
+                            close = true;
+                        }
+                        close |= ui.button(tr("Refuser")).clicked();
+                    });
+                    close |= name.is_none();
                 }
                 Dialog::QuitImport => {
                     ui.heading(tr("Un import est en cours"));

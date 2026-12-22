@@ -369,7 +369,7 @@ fn cent_mille_photos() {
     }
     times.sort_by(f32::total_cmp);
     println!("défilement : médiane {:.2} ms, 99 % {:.2} ms, pire {:.2} ms", times[150], times[297], times[299]);
-    for (n, f) in [("note", Filter { rating: Some((Cmp::AtLeast, 4)), ..Default::default() }), ("nom", Filter { text: "0421".into(), ..Default::default() }), ("mot-clé", Filter { keyword: Some("Lieu|Ville 7".into()), ..Default::default() })] {
+    for (n, f) in [("note", Filter { rating: Some((Cmp::AtLeast, 4)), ..Default::default() }), ("nom", Filter { text: "0421".into(), ..Default::default() }), ("mot-clé", Filter { keyword: Some("Lieu|Ville 7".into()), ..Default::default() }), ("partout", Filter { query: "lumix 0421 ville".into(), ..Default::default() }), ("partout 2", Filter { query: "dc-s5m2 ville".into(), ..Default::default() })] {
         h.state_mut().filter = f;
         h.state_mut().stale = true;
         h.step();
@@ -381,6 +381,34 @@ fn cent_mille_photos() {
     println!("tout sélectionner : {:?}", t.elapsed());
     key(&mut h, Key::Num3);
     println!("note sur 100 000 : image la plus longue {:.0} ms", h.state().last_dt * 1000.0);
+    // Une collection dynamique et mille piles : la grille reste fluide.
+    let e = h.state().engine.clone();
+    let smart = Content::Smart(Smart { filter: Filter { query: "ville 7".into(), ..Default::default() }, folder: None });
+    e.create_collection("Ville 7", None, smart, &[], false).unwrap();
+    let ids = h.state().photos.clone();
+    let t = Instant::now();
+    ids.chunks(3).take(300).for_each(|c| e.stack(c, true, false).unwrap());
+    println!("300 piles : {:?}", t.elapsed());
+    let mut worst = (0.0f32, 0.0f32);
+    for k in 0..60 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+        let dt = h.state().last_dt * 1000.0;
+        if k < 3 { worst.0 = worst.0.max(dt) } else { worst.1 = worst.1.max(dt) }
+    }
+    println!("après les piles : première image {:.1} ms, puis {:.1} ms au pire", worst.0, worst.1);
+    run(&mut h, Cmd::Compare);
+    let mut times2 = Vec::new();
+    for k in 0..120 {
+        h.event(Event::PointerMoved(pos2(500.0 + k as f32, 400.0)));
+        if k % 12 == 0 {
+            h.key_press(Key::ArrowRight);
+        }
+        h.step();
+        times2.push(h.state().last_dt * 1000.0);
+    }
+    times2.sort_by(f32::total_cmp);
+    println!("comparaison : médiane {:.2} ms, pire {:.2} ms", times2[60], times2[119]);
     assert!(times[297] < 8.0);
 }
 
@@ -456,6 +484,65 @@ fn captures() {
     run(&mut h, Cmd::Loupe);
     settle(&mut h);
     shot(&mut h, "loupe-light-en");
+    i18n::set_ui(Lang::FR);
+}
+
+/// Les écrans de la V0.3, dans les deux thèmes et les deux langues.
+#[test]
+fn captures_organisation() {
+    let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
+    let mut h = harness("captures3", 0);
+    h.state_mut().add_folders(std::slice::from_ref(&photos));
+    settle(&mut h);
+    let all = h.state().photos.clone();
+    let e = h.state().engine.clone();
+    let filter = Filter { rating: Some((Cmp::AtLeast, 4)), ..Default::default() };
+    let set = e.create_collection("Vosges 2026", None, Content::Set, &[], false).unwrap();
+    let album = e.create_collection("À imprimer", Some(set), Content::Album, &all[..5.min(all.len())], false).unwrap();
+    e.create_collection("Quatre étoiles et plus", Some(set), Content::Smart(Smart { filter: filter.clone(), folder: None }), &[], false).unwrap();
+    e.collect(QUICK, &all[1..3], true, false).unwrap();
+    e.mark(&all[..4], &shelfcraft_engine::Change::Rating(4), false);
+    e.stack(&all[4..7.min(all.len())], true, false).unwrap();
+    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        h.state_mut().settings.theme = theme;
+        let ctx = h.ctx.clone();
+        crate::theme::choose(&ctx, theme);
+        h.state_mut().look_at(Scope::All);
+        run(&mut h, Cmd::Grid);
+        h.state_mut().select_only(all[1]);
+        settle(&mut h);
+        shot(&mut h, &format!("v3-grille{tag}"));
+        run(&mut h, Cmd::Compare);
+        settle(&mut h);
+        shot(&mut h, &format!("v3-comparaison{tag}"));
+        run(&mut h, Cmd::Zoom);
+        settle(&mut h);
+        shot(&mut h, &format!("v3-comparaison-100{tag}"));
+        run(&mut h, Cmd::Grid);
+        h.state_mut().selected = all[..5.min(all.len())].iter().copied().collect();
+        run(&mut h, Cmd::Survey);
+        settle(&mut h);
+        shot(&mut h, &format!("v3-ensemble{tag}"));
+        run(&mut h, Cmd::Grid);
+        h.state_mut().look_at(Scope::Collection(album));
+        h.state_mut().open_settings(Page::Info);
+        h.run_steps(4);
+        shot(&mut h, &format!("v3-pref-infos{tag}"));
+        key(&mut h, Key::Escape);
+        h.state_mut().filter = filter.clone();
+        run(&mut h, Cmd::NewSmart);
+        h.run_steps(4);
+        shot(&mut h, &format!("v3-dynamique{tag}"));
+        key(&mut h, Key::Escape);
+        run(&mut h, Cmd::ClearFilters);
+        for k in 1..4 {
+            run(&mut h, Cmd::Space(k));
+            settle(&mut h);
+            shot(&mut h, &format!("v3-espace{k}{tag}"));
+        }
+        run(&mut h, Cmd::Space(0));
+    }
     i18n::set_ui(Lang::FR);
 }
 
@@ -619,4 +706,244 @@ fn disque_branche_et_agent() {
     until(&mut h, "import", |a| !a.engine.importing());
     assert_eq!((e.import_state().unwrap().phase, photos(&dest).len()), (Phase::Done, 8));
     b.cancel();
+}
+
+#[test]
+fn comparaison_et_ensemble() {
+    let mut h = harness("comparaison", 9);
+    let before = photos(&h.dir.join("Photos"));
+    let all = h.state().photos.clone();
+    key(&mut h, Key::C);
+    settle(&mut h);
+    assert_eq!(h.state().mode, Mode::Compare);
+    assert_eq!(h.state().compare.pair, [all[0], all[1]]);
+    // Les flèches changent la candidate, qui reçoit les notes.
+    key(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().compare.pair, [all[0], all[2]]);
+    key(&mut h, Key::Num4);
+    assert_eq!((marks(&h, all[2]).rating, marks(&h, all[0]).rating), (4, 0));
+    // Échanger, puis garder la candidate.
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().compare.pair, [all[2], all[0]]);
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(h.state().compare.pair, [all[0], all[1]]);
+    // Un clic zoome les deux côtés au même endroit ; glisser déplace les deux.
+    let (left, right) = (pos2(480.0, 400.0), pos2(950.0, 400.0));
+    click(&mut h, right, Modifiers::NONE);
+    assert_eq!(h.state().zoom.scale, Some(1.0));
+    click(&mut h, right, Modifiers::NONE);
+    assert_eq!(h.state().zoom.scale, None);
+    click(&mut h, left, Modifiers::NONE);
+    assert_eq!(active(&h), all[0], "la photo cliquée reçoit les notes");
+    key(&mut h, Key::Num2);
+    assert_eq!(marks(&h, all[0]).rating, 2);
+    // La candidate sort du filtre : la suivante prend sa place.
+    h.state_mut().filter.flags = vec![Flag::None];
+    h.state_mut().stale = true;
+    h.run_steps(3);
+    h.state_mut().next_candidate(1);
+    let c = h.state().compare.pair[1];
+    key(&mut h, Key::X);
+    h.run_steps(3);
+    assert!(h.state().compare.pair[0] == all[0] && h.state().compare.pair[1] != c);
+    run(&mut h, Cmd::ClearFilters);
+
+    // Ensemble : quatre photos, on en retire une.
+    run(&mut h, Cmd::Grid);
+    h.state_mut().selected = all[..4].iter().copied().collect();
+    h.state_mut().active = Some(all[0]);
+    key(&mut h, Key::N);
+    settle(&mut h);
+    assert_eq!(h.state().mode, Mode::Survey);
+    key(&mut h, Key::ArrowRight);
+    assert_eq!((active(&h), h.state().selected.len()), (all[1], 4));
+    key(&mut h, Key::P);
+    assert!(marks(&h, all[1]).flag == Flag::Pick && marks(&h, all[3]).flag == Flag::None, "seule l'active est notée");
+    let name = h.state().engine.library().get(all[1]).unwrap().name.clone();
+    let r = h.get_all_by_label(&name).map(|n| n.rect()).max_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+    h.event(Event::PointerMoved(r.center()));
+    h.run_steps(3);
+    h.get_by_label(&format!("Retirer {name} de l'ensemble")).click();
+    h.run_steps(3);
+    assert!(h.state().selected.len() == 3 && !h.state().selected.contains(&all[1]));
+    assert_eq!(active(&h), all[2]);
+    // I : jeu 1, jeu 2, rien.
+    let i = |h: &H| h.state().settings.info;
+    assert_eq!(i(&h), 1);
+    key(&mut h, Key::I);
+    assert_eq!(i(&h), 2);
+    key(&mut h, Key::I);
+    assert_eq!(i(&h), 0);
+    h.state().engine.save_metadata_now();
+    assert_eq!(photos(&h.dir.join("Photos")), before);
+}
+
+#[test]
+fn collections_et_piles_a_la_souris() {
+    let mut h = harness("collections", 9);
+    let all = h.state().photos.clone();
+    let count = |h: &H, id| h.state().counts.get(&id).copied().unwrap_or(0);
+    // B ajoute, B retire.
+    key(&mut h, Key::B);
+    until(&mut h, "rapide", |a| a.counts.get(&QUICK) == Some(&1));
+    key(&mut h, Key::B);
+    until(&mut h, "rapide vide", |a| a.counts.get(&QUICK) == Some(&0));
+    // Nouvelle collection avec les photos choisies.
+    h.state_mut().selected = all[..3].iter().copied().collect();
+    run(&mut h, Cmd::NewCollection);
+    h.event(Event::Text("Mariage".into()));
+    h.run_steps(2);
+    key(&mut h, Key::Enter);
+    assert!(h.state().dialogs.is_empty());
+    settle(&mut h);
+    let Scope::Collection(album) = h.state().scope.clone() else { panic!("la collection est affichée") };
+    assert_eq!(h.state().photos.len(), 3);
+    // Suppr retire de la collection, pas du disque.
+    h.state_mut().select_only(all[0]);
+    key(&mut h, Key::Delete);
+    settle(&mut h);
+    assert_eq!(h.state().photos.len(), 2);
+    assert_eq!(photos(&h.dir.join("Photos")).len(), 9);
+    // Glisser une photo sur la collection.
+    h.state_mut().look_at(Scope::All);
+    settle(&mut h);
+    let name = h.state().engine.library().get(all[5]).unwrap().name.clone();
+    let from = h.get_all_by_label(&name).next().unwrap().rect().center();
+    let to = h.get_all_by_label("Mariage").map(|n| n.rect().center()).find(|p| p.x < 236.0).unwrap();
+    h.event(Event::PointerMoved(from));
+    h.step();
+    h.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    for k in 1..=6 {
+        h.event(Event::PointerMoved(from + (to - from) * k as f32 / 6.0));
+        h.step();
+    }
+    h.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(3);
+    assert!(h.state().engine.library().members[&album].contains(&all[5]));
+    // Dynamique : les filtres en cours, puis elle suit les notes.
+    h.state_mut().filter.rating = Some((Cmp::AtLeast, 5));
+    run(&mut h, Cmd::NewSmart);
+    h.event(Event::Text("Cinq étoiles".into()));
+    h.run_steps(2);
+    h.get_by_label("Créer").click();
+    h.run_steps(3);
+    run(&mut h, Cmd::ClearFilters);
+    settle(&mut h);
+    let Scope::Collection(smart) = h.state().scope.clone() else { panic!() };
+    assert_eq!(h.state().photos.len(), 0);
+    let e = h.state().engine.clone();
+    e.mark(&all[..2], &shelfcraft_engine::Change::Rating(5), false);
+    until(&mut h, "suit les notes", move |a| a.photos.len() == 2 && a.counts.get(&smart) == Some(&2));
+    assert_eq!(count(&h, album), 3);
+
+    // Recherche partout, puis retour à la collection.
+    h.state_mut().look_at(Scope::Collection(album));
+    run(&mut h, Cmd::Search);
+    h.event(Event::Text("mariage 0".into()));
+    h.run_steps(3);
+    assert_eq!((h.state().photos.len(), &h.state().scope), (3, &Scope::All));
+    key(&mut h, Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().scope, Scope::Collection(album));
+    h.state_mut().look_at(Scope::All);
+    h.run_steps(3);
+
+    // Piles : ⌘G, S pour ouvrir, une note sur la pile fermée ne touche que la couverture.
+    h.state_mut().selected = all[..3].iter().copied().collect();
+    h.state_mut().active = Some(all[1]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    settle(&mut h);
+    assert_eq!((h.state().photos.len(), active(&h)), (7, all[1]));
+    key(&mut h, Key::Num3);
+    assert_eq!((marks(&h, all[1]).rating, marks(&h, all[0]).rating), (3, 5));
+    key(&mut h, Key::S);
+    settle(&mut h);
+    assert_eq!(h.state().photos.len(), 9);
+    h.state_mut().select_only(all[2]);
+    run(&mut h, Cmd::StackCover);
+    key(&mut h, Key::S);
+    settle(&mut h);
+    assert!(h.state().photos.len() == 7 && h.state().photos.contains(&all[2]));
+    h.get_all_by_label("Pile de 3 photos").next().unwrap().click();
+    settle(&mut h);
+    assert_eq!(h.state().photos.len(), 9);
+    run(&mut h, Cmd::Unstack);
+    settle(&mut h);
+    assert!(h.state().engine.library().stacks.is_empty());
+
+    // Un agent demande une suppression : rien sans accord.
+    e.ask_user(shelfcraft_engine::Request::DropCollection(album)).unwrap();
+    h.run_steps(3);
+    key(&mut h, Key::Enter);
+    assert!(e.library().collection(album).is_some(), "Entrée ne suffit pas");
+    h.get_by_label("Refuser").click();
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty() && e.library().collection(album).is_some());
+    e.ask_user(shelfcraft_engine::Request::DropCollection(album)).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Supprimer").click();
+    h.run_steps(3);
+    assert!(e.library().collection(album).is_none());
+}
+
+#[test]
+fn panneaux_et_espaces() {
+    use crate::docks::Pane;
+    let mut h = harness("panneaux", 3);
+    let wide = |h: &H| h.get_all_by_label("IMG_001.jpg").next().unwrap().rect().width();
+    let open = |h: &H, p| h.state().pane_open(p);
+    let cell = wide(&h);
+    // Tab masque tout, puis rend la même disposition.
+    let folders = h.get_by_label("Toutes les photos").rect();
+    key(&mut h, Key::Tab);
+    assert!(h.query_by_label("Toutes les photos").is_none() && !open(&h, Pane::Metadata));
+    key(&mut h, Key::Tab);
+    h.run_steps(3);
+    let back = h.get_by_label("Toutes les photos").rect();
+    assert!((folders.width() - back.width()).abs() < 1.0, "{folders} {back}");
+    // Un côté à la fois ; l'autre garde sa largeur.
+    let right = h.get_by_label_contains("Pivoter à gauche").rect();
+    run(&mut h, Cmd::LeftPanel);
+    h.run_steps(3);
+    assert!(!open(&h, Pane::Folders) && open(&h, Pane::Rating));
+    assert!((h.get_by_label_contains("Pivoter à gauche").rect().min.x - right.min.x).abs() < 1.5);
+    // Rien ne glisse d'une image à l'autre.
+    h.run_steps(60);
+    assert_eq!(h.get_by_label_contains("Pivoter à gauche").rect().min.x, right.min.x);
+    // Un panneau fermé revient avec ⌘K.
+    run(&mut h, Cmd::Pane(Pane::Keywords));
+    assert!(!open(&h, Pane::Keywords));
+    run(&mut h, Cmd::Keywords);
+    h.run_steps(3);
+    assert!(open(&h, Pane::Keywords));
+    run(&mut h, Cmd::LeftPanel);
+    // Agrandir la fenêtre n'élargit que les photos.
+    h.set_size(vec2(1800.0, 1000.0));
+    h.run_steps(4);
+    assert!((h.get_by_label("Toutes les photos").rect().width() - folders.width()).abs() < 2.0);
+    h.set_size(vec2(1440.0, 900.0));
+    h.run_steps(4);
+    // Enregistrer un espace, en changer, y revenir.
+    run(&mut h, Cmd::SaveSpace);
+    h.event(Event::Text("Mon tri".into()));
+    h.run_steps(2);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().space_index(), Some(4));
+    run(&mut h, Cmd::Space(1));
+    assert!(!open(&h, Pane::Folders));
+    run(&mut h, Cmd::Space(4));
+    assert!(open(&h, Pane::Folders) && open(&h, Pane::Keywords));
+    assert!((wide(&h) - cell).abs() < 3.0);
+    run(&mut h, Cmd::Space(2));
+    // Relancer retrouve l'espace et ses panneaux.
+    let H { h: first, dir, _one: one } = h;
+    drop(first);
+    let mut h = open_again(dir, one);
+    assert_eq!((h.state().space_index(), h.state().space_names().len()), (Some(2), 5));
+    run(&mut h, Cmd::DeleteSpace("Mon tri".into()));
+    assert_eq!(h.state().space_names().len(), 4);
+}
+
+fn open_again(dir: PathBuf, one: MutexGuard<'static, ()>) -> H {
+    open(dir, Vec::new(), one)
 }

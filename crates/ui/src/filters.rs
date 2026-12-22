@@ -22,14 +22,17 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
                 self.filter_marks(ui);
-                self.filter_shot(ui);
-                let hint = tr("Nom du fichier");
-                let e = ui.add(TextEdit::singleline(&mut self.filter.text).id(egui::Id::unique("search")).hint_text(hint).desired_width(130.0));
+                self.filter_shot(ui, "bar");
+                let hint = tr("Rechercher partout");
+                let e = ui.add(TextEdit::singleline(&mut self.filter.query).id(egui::Id::unique("search")).hint_text(hint).desired_width(170.0)).on_hover_text(tr("Dans le nom, les mots-clés, le boîtier, l'objectif, le dossier et les collections. Tous les mots doivent y être."));
                 if std::mem::take(&mut self.focus_search) {
                     e.request_focus();
                 }
                 if (e.has_focus() || e.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.filter.text.clear();
+                    self.filter.query.clear();
+                    if let Some(s) = self.search_from.take() {
+                        self.look_at(s);
+                    }
                 }
                 if !self.filter.is_empty() || self.dates.iter().any(|d| !d.is_empty()) {
                     ui.add_space(4.0);
@@ -45,7 +48,7 @@ impl App {
         }
     }
 
-    fn filter_marks(&mut self, ui: &mut Ui) {
+    pub fn filter_marks(&mut self, ui: &mut Ui) {
         let (cmp, n) = self.filter.rating.unwrap_or_default();
         let on = self.filter.rating.is_some();
         let l = RichText::new(cmp.sign()).size(14.0).color(if on { theme::accent() } else { theme::muted() });
@@ -77,7 +80,7 @@ impl App {
         ui.add_space(6.0);
     }
 
-    fn filter_shot(&mut self, ui: &mut Ui) {
+    pub fn filter_shot(&mut self, ui: &mut Ui, salt: &str) {
         // Type de fichier : plusieurs choix possibles.
         let kinds: Vec<(Kind, usize)> = self.facets.kinds.values().copied().collect();
         let chosen: Vec<&str> = self.filter.kinds.iter().map(|k| k.name()).collect();
@@ -100,7 +103,7 @@ impl App {
         for k in 0..2 {
             let hint = if k == 0 { tr("Du") } else { tr("au") };
             let bad = !self.dates[k].trim().is_empty() && day(&self.dates[k]).is_none();
-            let mut e = TextEdit::singleline(&mut self.dates[k]).id(egui::Id::unique(("date", k))).hint_text(hint).desired_width(76.0);
+            let mut e = TextEdit::singleline(&mut self.dates[k]).id(egui::Id::unique(("date", salt, k))).hint_text(hint).desired_width(76.0);
             if bad {
                 e = e.text_color(theme::bad());
             }

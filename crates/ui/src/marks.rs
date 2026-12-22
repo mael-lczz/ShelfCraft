@@ -17,6 +17,9 @@ impl App {
         // Verr. Maj, comme dans Lightroom. Une sélection de plusieurs photos reste en place.
         let judged = matches!(c, Change::Rating(_) | Change::Flag(_) | Change::Label(_));
         if judged && ids.len() == 1 && (self.settings.auto_advance || self.engine.platform().caps_lock()) {
+            if matches!(self.mode, crate::app::Mode::Compare | crate::app::Mode::Survey) {
+                return self.step(1, false);
+            }
             let last = self.active_place() == Some(self.photos.len().saturating_sub(1));
             if last { self.toast(tr("Dernière photo.")) } else { self.step(1, false) }
         }

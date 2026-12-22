@@ -12,6 +12,7 @@ use shelfcraft_core::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
     General,
+    Info,
     Folders,
     Import,
     Metadata,
@@ -20,10 +21,11 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 6] = [Page::General, Page::Folders, Page::Import, Page::Metadata, Page::Keys, Page::Agents];
+    const ALL: [Page; 7] = [Page::General, Page::Info, Page::Folders, Page::Import, Page::Metadata, Page::Keys, Page::Agents];
     fn label(self) -> (&'static str, &'static str) {
         match self {
             Page::General => ("settings", tr("Général")),
+            Page::Info => ("info", tr("Infos affichées")),
             Page::Folders => ("sh-folder", tr("Dossiers et cache")),
             Page::Import => ("sh-import", tr("Import")),
             Page::Metadata => ("sh-tag", tr("Métadonnées (XMP)")),
@@ -81,6 +83,7 @@ impl App {
             });
             column(ui, &format!("settings-{page:?}"), w, h, |ui| match *page {
                 Page::General => self.settings_general(ui),
+                Page::Info => self.settings_info(ui),
                 Page::Folders => self.settings_folders(ui),
                 Page::Import => self.settings_import(ui),
                 Page::Metadata => self.settings_metadata(ui),
@@ -118,6 +121,63 @@ impl App {
             self.keep_settings();
         }
         faint(ui, tr("Sinon, seulement quand Verr. Maj est enclenché, comme dans Lightroom."));
+        let mut pairs = self.settings.pairs;
+        if ui.checkbox(&mut pairs, tr("Grouper chaque RAW et son JPEG dans une pile")).changed() {
+            self.settings.pairs = pairs;
+            self.stale = true;
+            self.keep_settings();
+        }
+    }
+
+    /// Champs du panneau des métadonnées et des deux jeux posés sur la photo.
+    fn settings_info(&mut self, ui: &mut Ui) {
+        let id = egui::Id::unique("info-list");
+        let mut which: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
+        ui.horizontal(|ui| {
+            for (k, l) in [tr("Panneau Métadonnées"), tr("Sur la photo : jeu 1"), tr("Sur la photo : jeu 2")].into_iter().enumerate() {
+                if ui.selectable_label(which == k, l).clicked() {
+                    which = k;
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, which));
+        faint(ui, &if which == 0 { tr("Coche ce que tu veux voir ; les flèches changent l'ordre.").to_string() } else { tf!("La touche {touche} passe du jeu 1 au jeu 2, puis à aucune info.", touche = crate::commands::shortcut_text(&crate::commands::Cmd::Overlays)) });
+        ui.add_space(4.0);
+        let s = &mut self.settings;
+        let mut list = if which == 0 { s.fields.clone() } else { s.info_sets[which - 1].clone() };
+        let before = list.clone();
+        let rest: Vec<Field> = Field::ALL.into_iter().filter(|f| !list.contains(f)).collect();
+        for (k, f) in before.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut on = true;
+                if ui.checkbox(&mut on, f.name()).changed() {
+                    list.retain(|x| x != f);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for (icon, by, tip) in [("chevron-down", 1, tr("Descendre")), ("chevron-up", -1, tr("Monter"))] {
+                        let to = k as isize + by;
+                        let ok = (0..before.len() as isize).contains(&to);
+                        if ui.add_enabled_ui(ok, |ui| self.icon_button(ui, icon, 12.0, false, &format!("{tip} {}", f.name()))).inner.clicked() {
+                            list.swap(k, to as usize);
+                        }
+                    }
+                });
+            });
+        }
+        divider(ui);
+        for f in rest {
+            let mut on = false;
+            if ui.checkbox(&mut on, f.name()).changed() {
+                list.push(f);
+            }
+        }
+        if ui.button(tr("Rétablir la liste d'origine")).clicked() {
+            list = if which == 0 { field::panel() } else { field::overlays()[which - 1].clone() };
+        }
+        if list != before {
+            if which == 0 { self.settings.fields = list } else { self.settings.info_sets[which - 1] = list }
+            self.keep_settings();
+        }
     }
 
     fn settings_folders(&mut self, ui: &mut Ui) {

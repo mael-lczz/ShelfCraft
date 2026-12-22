@@ -7,6 +7,7 @@
 pub mod channel;
 pub mod connect;
 mod import;
+mod organize;
 mod server;
 pub mod tools;
 
