@@ -8,6 +8,7 @@ mod filters;
 mod fonts;
 mod grid;
 mod icons;
+mod import;
 mod keys;
 mod loupe;
 #[cfg(target_os = "macos")]

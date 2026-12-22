@@ -34,7 +34,7 @@ struct Bench {
 }
 
 fn volume(uuid: &str, mount: &Path) -> Volume {
-    Volume { uuid: uuid.into(), name: uuid.into(), mount: mount.into(), removable: true }
+    Volume { uuid: uuid.into(), name: uuid.into(), mount: mount.into(), removable: true, read_only: false }
 }
 
 impl Bench {

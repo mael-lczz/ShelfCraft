@@ -31,6 +31,8 @@ pub struct Facets {
     pub folders: HashMap<FolderId, usize>,
     pub total: usize,
     pub missing: usize,
+    pub recent: usize,
+    pub imports: HashMap<i64, usize>,
     pub unsaved: usize,
     /// Notes faites pendant que le disque était débranché.
     pub waiting: usize,
@@ -96,11 +98,20 @@ pub struct App {
     pub agents: crate::agents::Agents,
     pub agent_rows: Vec<crate::agents::Row>,
     pub dialogs: Vec<Dialog>,
+    /// Fenêtre d'import ; elle remplace la bibliothèque tant qu'elle est ouverte.
+    pub import: Option<crate::import::ImportView>,
+    pub import_phase: Option<shelfcraft_engine::Phase>,
+    /// Montrer les photos de l'import dès la première.
+    pub follow_import: bool,
+    /// Disque qui vient d'être branché.
+    pub banner: Option<shelfcraft_engine::Mounted>,
     pub toast: Option<(String, Instant)>,
     pub hist_rev: u64,
     tips: (Option<String>, Option<String>),
     title_sent: String,
     quitting: bool,
+    /// Quitter malgré l'import en cours.
+    pub leave: bool,
     /// Événements à rejouer dans egui (menu natif quand un champ a le focus).
     inject: Vec<Event>,
     /// Barre de menus dans la fenêtre (Windows, Linux, tests).
@@ -142,6 +153,7 @@ impl App {
         commands::set_custom(&settings.shortcuts);
         let c = ctx.clone();
         let engine = Arc::new(Engine::open(s.platform, Options::from(&settings), move || c.request_repaint())?);
+        engine.can_confirm(true);
         for f in &s.folders {
             let _ = engine.add_source(f, false);
         }
@@ -186,11 +198,16 @@ impl App {
             agents: Default::default(),
             agent_rows: Vec::new(),
             dialogs: Vec::new(),
+            import: None,
+            import_phase: None,
+            follow_import: false,
+            banner: None,
             toast: None,
             hist_rev: 0,
             tips: (None, None),
             title_sent: String::new(),
             quitting: false,
+            leave: false,
             inject: Vec::new(),
             window_menu: !s.native_menu || !cfg!(target_os = "macos"),
             last_dt: 0.0,
@@ -337,6 +354,11 @@ impl App {
     pub fn run(&mut self, ctx: &Context, cmd: Cmd) {
         match cmd {
             Cmd::AddFolder => self.add_folder(),
+            Cmd::Import => {
+                self.set_full(ctx, false);
+                self.open_import(None);
+            }
+            Cmd::Imports => self.dialogs.push(Dialog::Imports),
             Cmd::Rescan => {
                 self.engine.rescan();
                 self.engine.resume_index();
@@ -488,7 +510,7 @@ impl App {
     // --- Clavier ---------------------------------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &Context) {
-        if !self.dialogs.is_empty() {
+        if !self.dialogs.is_empty() || self.import.is_some() {
             return;
         }
         let typing = ctx.text_edit_focused();
@@ -563,7 +585,7 @@ impl App {
             self.inject.push(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             return ctx.request_repaint();
         }
-        if self.dialogs.is_empty() || cmd == Cmd::Quit {
+        if self.dialogs.is_empty() && self.import.is_none() || cmd == Cmd::Quit {
             self.run(ctx, cmd);
         }
     }
@@ -617,6 +639,9 @@ fn facets(lib: &shelfcraft_engine::Library) -> Facets {
         *direct.entry(p.folder).or_default() += 1;
         f.total += 1;
         f.missing += p.missing as usize;
+        if let Some(i) = lib.imported.get(&p.id) {
+            *f.imports.entry(*i).or_default() += 1;
+        }
         f.unsaved += p.unsaved as usize;
         f.waiting += (p.unsaved && lib.is_offline(p)) as usize;
         if let Some(c) = &p.shot.camera {
@@ -630,6 +655,8 @@ fn facets(lib: &shelfcraft_engine::Library) -> Facets {
             f.days = Some(f.days.map_or((t, t), |(a, b)| (a.min(t), b.max(t))));
         }
     }
+    let since = date::now() - import::RECENT;
+    f.recent = f.imports.iter().filter(|(i, _)| lib.imports.get(i).is_some_and(|i| i.at >= since)).map(|i| i.1).sum();
     for (id, n) in direct {
         let Some(d) = lib.folders.get(&id) else { continue };
         *f.folders.entry(id).or_default() += n;
@@ -688,9 +715,17 @@ impl eframe::App for App {
             self.native = Some(n);
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            self.quitting = true;
-            let _ = self.settings.save();
+            if self.engine.importing() && !self.leave {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if !self.dialogs.iter().any(|d| matches!(d, Dialog::QuitImport)) {
+                    self.dialogs.push(Dialog::QuitImport);
+                }
+            } else {
+                self.quitting = true;
+                let _ = self.settings.save();
+            }
         }
+        self.watch_imports(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
         self.shortcuts(&ctx);
@@ -698,8 +733,11 @@ impl eframe::App for App {
 
         if self.full {
             self.full_view(ui);
+        } else if self.import.is_some() {
+            self.import_screen(ui);
         } else {
             self.top_bar(ui);
+            self.show_banner(ui);
             if self.settings.filter_bar {
                 self.filter_bar(ui);
             }

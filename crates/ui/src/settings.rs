@@ -13,17 +13,19 @@ use shelfcraft_core::*;
 pub enum Page {
     General,
     Folders,
+    Import,
     Metadata,
     Keys,
     Agents,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [Page::General, Page::Folders, Page::Metadata, Page::Keys, Page::Agents];
+    const ALL: [Page; 6] = [Page::General, Page::Folders, Page::Import, Page::Metadata, Page::Keys, Page::Agents];
     fn label(self) -> (&'static str, &'static str) {
         match self {
             Page::General => ("settings", tr("Général")),
             Page::Folders => ("sh-folder", tr("Dossiers et cache")),
+            Page::Import => ("sh-import", tr("Import")),
             Page::Metadata => ("sh-tag", tr("Métadonnées (XMP)")),
             Page::Keys => ("sc-keys", tr("Raccourcis clavier")),
             Page::Agents => ("sh-agent", tr("Agents IA (MCP)")),
@@ -80,6 +82,7 @@ impl App {
             column(ui, &format!("settings-{page:?}"), w, h, |ui| match *page {
                 Page::General => self.settings_general(ui),
                 Page::Folders => self.settings_folders(ui),
+                Page::Import => self.settings_import(ui),
                 Page::Metadata => self.settings_metadata(ui),
                 Page::Keys => self.settings_keys(ui),
                 Page::Agents => self.settings_agents(ui),
@@ -164,6 +167,36 @@ impl App {
             }
         });
         faint(ui, tr("Les vignettes sont dans le dossier Caches de macOS et se refont toutes seules, sauf celles d'un disque débranché : elles reviennent quand il est rebranché."));
+    }
+
+    fn settings_import(&mut self, ui: &mut Ui) {
+        section(ui, tr("Quand une carte ou un disque est branché"));
+        for (o, l) in [(Offer::Window, tr("Ouvrir une fenêtre")), (Offer::Banner, tr("Afficher un bandeau, sans interrompre le tri")), (Offer::Never, tr("Ne rien proposer"))] {
+            if ui.radio(self.settings.offer == o, l).clicked() && self.settings.offer != o {
+                self.settings.offer = o;
+                self.keep_settings();
+            }
+        }
+        faint(ui, tr("Fichier › Importer des photos… reste toujours disponible."));
+        divider(ui);
+        section(ui, tr("Disques avec un choix particulier"));
+        if self.settings.volumes.is_empty() {
+            faint(ui, tr("Aucun. Le choix se fait quand un disque est branché, ou d'un clic droit sur son nom."));
+        }
+        let mut forget = None;
+        for (id, r) in &self.settings.volumes.clone() {
+            ui.horizontal(|ui| {
+                let what = if r.on_plug == OnPlug::Ignore { tr("ignoré") } else { tr("indexé sur place") };
+                ui.label(format!("{} : {what}", r.name));
+                if self.icon_button(ui, "x", 12.0, false, tr("Proposer à nouveau")).clicked() {
+                    forget = Some(id.clone());
+                }
+            });
+        }
+        if let Some(id) = forget {
+            self.settings.volumes.remove(&id);
+            self.keep_settings();
+        }
     }
 
     fn settings_metadata(&mut self, ui: &mut Ui) {

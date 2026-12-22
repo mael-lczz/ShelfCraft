@@ -24,6 +24,8 @@ pub struct Volume {
     pub mount: PathBuf,
     /// Peut être débranché ou éjecté : carte, disque externe, image disque. Pas un partage réseau.
     pub removable: bool,
+    /// Image disque d'un logiciel, carte verrouillée…
+    pub read_only: bool,
 }
 
 pub trait Platform: Send + Sync {
@@ -67,7 +69,7 @@ pub struct Neutral;
 
 impl Platform for Neutral {
     fn volumes(&self) -> Vec<Volume> {
-        vec![Volume { uuid: "root".into(), name: "/".into(), mount: PathBuf::from("/"), removable: false }]
+        vec![Volume { uuid: "root".into(), name: "/".into(), mount: PathBuf::from("/"), removable: false, read_only: false }]
     }
     fn decode_heic(&self, _path: &Path, _max: u32) -> Result<Pixels, String> {
         Err(crate::tr("Le format HEIC n'est pas pris en charge sur ce système.").into())

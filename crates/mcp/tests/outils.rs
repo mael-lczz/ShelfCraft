@@ -51,7 +51,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "save_metadata", "undo"], "aucun outil ne supprime ni ne déplace");
+    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "undo"], "aucun outil ne supprime ni ne déplace");
 
     let lib = &call(&mut s, "get_library", json!({})).unwrap()[0];
     assert_eq!(lib["photos"], 4);
@@ -97,6 +97,44 @@ fn par_le_canal_de_l_app() {
     let r = s.message(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_photos", "arguments": {}}})).unwrap();
     assert!(r["error"].is_object());
     assert!(tools::call(&engine, "delete_photos", &json!({})).is_err());
+
+    // Import : l'agent propose, l'utilisateur décide.
+    let (card, dest) = (dir.join("Carte"), dir.join("Photos/Import"));
+    std::fs::create_dir_all(&card).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    for k in 0..3u8 {
+        image::RgbImage::from_pixel(320, 200, image::Rgb([k, 200, 9])).save(card.join(format!("N{k}.jpg"))).unwrap();
+    }
+    let r = &call(&mut s, "read_volume", json!({"path": card, "limit": 2})).unwrap()[0];
+    assert_eq!((r["photos"].as_u64(), r["new_photos"].as_u64(), r["next_offset"].as_u64(), r["days"].as_array().map(Vec::len)), (Some(3), Some(3), Some(2), Some(1)));
+    assert!(call(&mut s, "list_volumes", json!({})).unwrap()[0]["volumes"].is_array());
+    let want = json!({"path": card, "destination": dest, "rename": "{project}-{counter:2}", "project": "Mer", "keywords": ["agent"], "names": ["N0.jpg", "N2.jpg"]});
+    assert!(call(&mut s, "import_photos", want.clone()).is_err(), "sans interface, personne ne peut donner son accord");
+    engine.can_confirm(true);
+    for bad in [json!({"path": card, "destination": "Photos"}), json!({"path": card}), json!({"destination": dest}), json!({"path": card, "destination": dest, "rename": "{x}"}), json!({"path": card, "destination": dest, "days": ["1999-01-01"]})] {
+        assert!(call(&mut s, "import_photos", bad.clone()).is_err(), "{bad}");
+    }
+    let status = |s: &mut Server| call(s, "import_status", json!({})).unwrap()[0].clone();
+    let r = &call(&mut s, "import_photos", want.clone()).unwrap()[0];
+    assert_eq!((r["status"].as_str(), r["photos"].as_u64(), r["first_names"][0].as_str()), (Some("waiting_for_user"), Some(2), Some("Mer-01")));
+    assert!(call(&mut s, "import_photos", want.clone()).is_err(), "une demande à la fois");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0, "rien sans accord");
+    assert!(engine.import_asked().is_some());
+    engine.refuse_import();
+    assert_eq!(status(&mut s)["current"]["status"], "refused_by_user");
+    call(&mut s, "import_photos", want).unwrap();
+    engine.start_import(engine.import_asked().unwrap()).unwrap();
+    while status(&mut s)["current"]["status"] == "running" {
+        assert!(t.elapsed() < Duration::from_secs(40));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let st = status(&mut s);
+    assert_eq!((st["current"]["status"].as_str(), st["current"]["photos_done"].as_u64(), st["history"][0]["by_agent"].as_bool()), (Some("done"), Some(2), Some(true)), "{st}");
+    assert!(dest.join("Mer-01.jpg").exists() && dest.join("Mer-02.jpg").exists());
+    let found = &call(&mut s, "search_photos", json!({"import_id": st["current"]["import_id"]})).unwrap()[0];
+    assert_eq!(found["total"], 2);
+    assert_eq!(call(&mut s, "read_volume", json!({"path": card})).unwrap()[0]["new_photos"], 1);
 
     engine.save_metadata_now();
     assert_eq!(state(), before, "les photos n'ont pas changé d'un octet");

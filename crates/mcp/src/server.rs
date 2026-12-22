@@ -24,6 +24,7 @@ Démarche conseillée : get_library pour les disques, les dossiers et les valeur
 mark_photos pose une note (0 à 5), un drapeau, une couleur, des mots-clés ou une rotation : rien n'est écrit dans la photo, seulement dans le catalogue et dans le fichier .xmp à côté. Chaque appel est une étape de l'historique, que l'utilisateur annule avec ⌘Z et toi avec undo. \
 Une photo se désigne par son id, stable. Les mots-clés hiérarchiques s'écrivent « Lieu|Paris ». \
 Un disque débranché (online: false) garde ses vignettes et ses métadonnées. \
+Pour importer : list_volumes, read_volume, puis import_photos, que l'utilisateur accepte ou refuse dans l'app ; import_status donne la réponse et l'avancement. \
 Ne change que ce que l'utilisateur demande.")
 }
 

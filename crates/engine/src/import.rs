@@ -145,6 +145,10 @@ impl Ask {
     pub fn new(b: &Browse, ids: &HashSet<PhotoId>, options: ImportOptions, agent: bool) -> Ask {
         Ask { root: b.root.clone(), volume: b.volume.clone(), card: b.card, items: b.pick(ids), options, agent }
     }
+    /// D'où viennent les photos : la carte, ou le dossier choisi.
+    pub fn from(&self) -> String {
+        self.root.file_name().filter(|_| self.root != self.volume.mount).map_or_else(|| self.volume.name.clone(), |n| n.to_string_lossy().into_owned())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -457,7 +461,7 @@ impl Job<'_> {
         self.found.extend(found.iter().map(|f| f.0));
         let errors = lock(&i.imports).state.as_ref().map_or(0, |s| s.errors.len());
         let o = &self.ask.options;
-        let rec = Import { id: self.id, at: self.at, volume: self.ask.volume.name.clone(), dest: if o.mode == ImportMode::Index { self.ask.root.display().to_string() } else { o.dest.display().to_string() }, mode: o.mode, photos: self.found.len(), errors, agent: self.ask.agent };
+        let rec = Import { id: self.id, at: self.at, volume: self.ask.from(), dest: if o.mode == ImportMode::Index { self.ask.root.display().to_string() } else { o.dest.display().to_string() }, mode: o.mode, photos: self.found.len(), errors, agent: self.ask.agent };
         let any = !self.found.is_empty() && (last || !found.is_empty());
         if any {
             lib.imports.insert(self.id, rec.clone());

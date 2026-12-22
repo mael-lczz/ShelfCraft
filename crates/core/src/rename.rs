@@ -94,6 +94,18 @@ enum Part {
     Var(Var, usize),
 }
 
+/// Le même modèle, avec les variables dans la langue de l'interface.
+pub fn localize(s: &str) -> String {
+    let Ok(t) = Template::parse(s) else { return s.into() };
+    t.0.iter()
+        .map(|p| match p {
+            Part::Text(t) => t.clone(),
+            Part::Var(Var::Counter, n) if *n != DIGITS => format!("{{{}:{n}}}", Var::Counter.name()),
+            Part::Var(v, _) => format!("{{{}}}", v.name()),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Template(Vec<Part>);
 
@@ -207,6 +219,14 @@ mod tests {
     }
     fn name(t: &str) -> String {
         Template::parse(t).unwrap().name(&facts())
+    }
+
+    #[test]
+    fn modele_dans_la_langue() {
+        let t = "{year}/{date}-{compteur:3} {original name}_{counter}";
+        let l = localize(t);
+        assert_eq!(Template::parse(&l), Template::parse(t));
+        assert_eq!(localize("{oups"), "{oups");
     }
 
     #[test]

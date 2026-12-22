@@ -9,8 +9,8 @@ use std::process::Command;
 pub fn list() -> Vec<Volume> {
     autoreleasepool(|_| {
         // SAFETY: constantes de Foundation, toujours présentes.
-        let (uuid, name, internal, ejectable, removable, local) = unsafe { (NSURLVolumeUUIDStringKey, NSURLVolumeLocalizedNameKey, NSURLVolumeIsInternalKey, NSURLVolumeIsEjectableKey, NSURLVolumeIsRemovableKey, NSURLVolumeIsLocalKey) };
-        let keys = NSArray::from_slice(&[uuid, name, internal, ejectable, removable, local]);
+        let (uuid, name, internal, ejectable, removable, local, locked) = unsafe { (NSURLVolumeUUIDStringKey, NSURLVolumeLocalizedNameKey, NSURLVolumeIsInternalKey, NSURLVolumeIsEjectableKey, NSURLVolumeIsRemovableKey, NSURLVolumeIsLocalKey, NSURLVolumeIsReadOnlyKey) };
+        let keys = NSArray::from_slice(&[uuid, name, internal, ejectable, removable, local, locked]);
         let Some(urls) = NSFileManager::defaultManager().mountedVolumeURLsIncludingResourceValuesForKeys_options(Some(&keys), NSVolumeEnumerationOptions::SkipHiddenVolumes) else {
             return Vec::new();
         };
@@ -25,7 +25,7 @@ pub fn list() -> Vec<Volume> {
                 let uuid = text(uuid).unwrap_or_else(|| format!("nom:{name}"));
                 // Le lecteur de carte d'un MacBook Pro est « interne » : c'est « éjectable » qui compte.
                 let out = yes(local) && mount.as_os_str() != "/" && (!yes(internal) || yes(ejectable) || yes(removable));
-                Some(Volume { uuid, name, removable: out, mount })
+                Some(Volume { uuid, name, removable: out, read_only: yes(locked), mount })
             })
             .collect()
     })

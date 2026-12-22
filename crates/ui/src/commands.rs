@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     AddFolder,
+    Import,
+    Imports,
     Rescan,
     SaveMetadata,
     Reveal,
@@ -146,6 +148,7 @@ pub fn default_shortcut(cmd: &Cmd) -> Option<KeyboardShortcut> {
     const NO: Modifiers = Modifiers::NONE;
     let (m, k) = match cmd {
         Cmd::AddFolder => (CMD, Key::O),
+        Cmd::Import => (CMD_SHIFT, Key::I),
         Cmd::SaveMetadata => (CMD, Key::S),
         Cmd::Reveal => (CMD, Key::R),
         Cmd::Settings => (CMD, Key::Comma),
@@ -213,7 +216,7 @@ pub fn bindable() -> Vec<Cmd> {
     v.extend((0..=5).map(Rating));
     v.extend(shelfcraft_core::Label::ALL.map(|l| Label(Some(l))));
     v.extend([Label(None), RotateLeft, RotateRight, Keywords, AutoAdvance, Grid, Loupe, FullScreen, Zoom, Bigger, Smaller, Search, ClearFilters, FilterBar, LeftPanel, RightPanel, Filmstrip, Overlays]);
-    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
+    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
     v.extend(SortKey::ALL.map(Sort));
     v.push(SortReverse);
     v
@@ -222,6 +225,8 @@ pub fn bindable() -> Vec<Cmd> {
 pub fn label(cmd: &Cmd) -> String {
     match cmd {
         Cmd::AddFolder => tr("Ajouter un dossier…"),
+        Cmd::Import => tr("Importer des photos…"),
+        Cmd::Imports => tr("Historique des imports…"),
         Cmd::Rescan => tr("Actualiser les dossiers"),
         Cmd::SaveMetadata => tr("Enregistrer les métadonnées"),
         Cmd::Reveal => tr("Montrer dans le Finder"),
@@ -304,7 +309,7 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
     let mut sort: Vec<Entry> = SortKey::ALL.map(|k| Entry::Item { label: k.name().into(), cmd: Cmd::Sort(k), checked: Some(st.sort.key == k) }).into();
     sort.extend([Sep, chk(Cmd::SortReverse, st.sort.descending)]);
     vec![
-        (Top::File, tr("Fichier"), vec![i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
+        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
         (Top::Edit, tr("Édition"), vec![step(Cmd::Undo, &st.undo), step(Cmd::Redo, &st.redo), Sep, i(Cmd::SelectAll), i(Cmd::Deselect), Sep, i(Cmd::Search)]),
         (
             Top::Photo,

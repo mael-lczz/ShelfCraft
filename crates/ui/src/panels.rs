@@ -52,6 +52,7 @@ impl App {
                 if self.window_menu {
                     ui.scope(|ui| self.window_menus(ui));
                 }
+                self.cmd_button(ui, "sh-import", 16.0, false, Cmd::Import);
                 self.cmd_button(ui, "sh-folder-plus", 16.0, false, Cmd::AddFolder);
                 ui.add_space(6.0);
                 self.cmd_button(ui, "layout-grid", 15.0, self.mode == Mode::Grid, Cmd::Grid);
@@ -156,6 +157,15 @@ impl App {
     }
 
     fn progress(&mut self, ui: &mut Ui) {
+        if let Some(s) = self.engine.import_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {
+            if self.icon_button(ui, "x", 11.0, false, tr("Arrêter l'import")).clicked() {
+                self.engine.cancel_import();
+            }
+            let k = s.bytes_done as f32 / s.bytes.max(1) as f32;
+            crate::import::progress_bar(ui, k, tr("Import"));
+            faint(ui, &if s.mode == ImportMode::Copy { tf!("Import : {n} sur {total}", n = s.done, total = s.total) } else { tr("Import…").into() });
+            return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if let Some(p) = self.engine.progress() {
             if p.total > 0 {
                 if self.icon_button(ui, "x", 11.0, false, tr("Arrêter l'indexation")).clicked() {
@@ -194,6 +204,7 @@ impl App {
                 if missing > 0 && self.row(ui, 0, "sh-missing", tr("Photos manquantes"), Some(missing), self.scope == Scope::Missing, None, false).clicked() {
                     self.look_at(Scope::Missing);
                 }
+                self.recent_imports(ui);
                 let tree = self.tree();
                 for v in &tree {
                     self.volume(ui, v);
@@ -217,7 +228,7 @@ impl App {
             }
             let k = out.iter().position(|v| v.uuid == s.volume).unwrap_or_else(|| {
                 let name = lib.volumes.get(&s.volume).map_or(s.volume.clone(), |v| v.0.clone());
-                out.push(VolumeRow { uuid: s.volume.clone(), name, online: lib.online(&s.volume), count: 0, roots: Vec::new() });
+                out.push(VolumeRow { uuid: s.volume.clone(), name, online: lib.online(&s.volume), count: 0, roots: Vec::new(), plugged: None });
                 out.len() - 1
             });
             let mut paths: Vec<&Folder> = lib.folders.values().filter(|f| f.volume == s.volume && path_under(&f.path, &s.path) && (f.path == s.path || self.facets.folders.get(&f.id).is_some_and(|n| *n > 0))).collect();
@@ -233,7 +244,47 @@ impl App {
             out[k].count += rows.iter().find(|r| r.depth == 0).map_or(0, |r| r.count);
             out[k].roots.push(rows);
         }
+        // Cartes et disques branchés que la bibliothèque ne suit pas.
+        for m in self.engine.plugged() {
+            match out.iter_mut().find(|v| v.uuid == m.volume.uuid) {
+                Some(v) => v.plugged = Some(m),
+                None if m.card || !m.volume.read_only => out.push(VolumeRow { uuid: m.volume.uuid.clone(), name: m.volume.name.clone(), online: true, count: 0, roots: Vec::new(), plugged: Some(m) }),
+                None => {}
+            }
+        }
         out
+    }
+
+    /// « Imports récents » et les derniers, un par un.
+    fn recent_imports(&mut self, ui: &mut Ui) {
+        if self.facets.recent == 0 {
+            return;
+        }
+        const KEY: &str = "imports";
+        let closed = self.closed.contains(KEY);
+        let r = self.row(ui, 0, "sh-import", tr("Imports récents"), Some(self.facets.recent), self.scope == Scope::Recent, Some(!closed), false);
+        if r.clicked() {
+            if r.interact_pointer_pos().is_some_and(|p| p.x < r.rect.min.x + 12.0) {
+                if !self.closed.remove(KEY) {
+                    self.closed.insert(KEY.into());
+                }
+            } else {
+                self.look_at(Scope::Recent);
+            }
+        }
+        if closed {
+            return;
+        }
+        let since = date::now() - shelfcraft_core::import::RECENT;
+        let list: Vec<Import> = self.engine.library().imports.values().rev().filter(|i| i.at >= since && self.facets.imports.contains_key(&i.id)).take(5).cloned().collect();
+        for i in list {
+            let scope = Scope::Import(i.id);
+            let day = date::show(i.at + self.engine.platform().local_offset(i.at), false);
+            let n = self.facets.imports.get(&i.id).copied();
+            if self.row(ui, 1, if i.mode == ImportMode::Index { "sh-drive" } else { "sh-card" }, &format!("{day}  {}", i.volume), n, self.scope == scope, None, false).clicked() {
+                self.look_at(scope);
+            }
+        }
     }
 
     fn volume(&mut self, ui: &mut Ui, v: &VolumeRow) {
@@ -241,9 +292,24 @@ impl App {
         let scope = Scope::Volume(v.uuid.clone());
         let icon = if v.online { "sh-drive" } else { "sh-plug-off" };
         let label = if v.online { v.name.clone() } else { tf!("{nom} (hors ligne)", nom = v.name) };
-        let r = self.row(ui, 0, icon, &label, Some(v.count), self.scope == scope, None, !v.online);
+        let card = v.plugged.as_ref().is_some_and(|m| m.card);
+        let r = self.row(ui, 0, if card { "sh-card" } else { icon }, &label, (!v.roots.is_empty()).then_some(v.count), self.scope == scope, None, !v.online);
+        if let Some(m) = &v.plugged {
+            // Par-dessus la ligne, à gauche du nombre de photos.
+            let x = r.rect.max.x - if v.roots.is_empty() { 14.0 } else { 22.0 + v.count.to_string().len() as f32 * 7.0 };
+            let at = Rect::from_center_size(pos2(x, r.rect.center().y), vec2(22.0, 21.0));
+            let tip = tf!("Éjecter « {nom} »", nom = v.name);
+            let b = ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| self.icon_button_at(ui, "sh-eject", at.size(), 13.0, false, &tip)).inner;
+            if b.clicked() {
+                self.eject(&v.uuid);
+            }
+            r.context_menu(|ui| self.volume_menu(ui, m));
+        }
         if r.clicked() {
-            self.look_at(scope);
+            match &v.plugged {
+                Some(m) if v.roots.is_empty() => self.open_import(Some(&m.volume.mount.clone())),
+                _ => self.look_at(scope),
+            }
         }
         for rows in &v.roots {
             // Profondeur à partir de laquelle les lignes sont repliées.
@@ -272,6 +338,27 @@ impl App {
                     }
                 }
                 r.context_menu(|ui| self.folder_menu(ui, v, f));
+            }
+        }
+    }
+
+    fn volume_menu(&mut self, ui: &mut Ui, m: &shelfcraft_engine::Mounted) {
+        ui.set_min_width(220.0);
+        if ui.button(tr("Importer…")).clicked() {
+            self.open_import(Some(&m.volume.mount));
+            ui.close();
+        }
+        if ui.button(tr("Éjecter")).clicked() {
+            self.eject(&m.volume.uuid);
+            ui.close();
+        }
+        ui.separator();
+        faint(ui, tr("Quand il est branché"));
+        let now = self.settings.volumes.get(&m.volume.uuid).map(|r| r.on_plug).unwrap_or_default();
+        for (r, l) in [(OnPlug::Ask, tr("Toujours proposer")), (OnPlug::Index, tr("Indexer sur place")), (OnPlug::Ignore, tr("Ignorer ce volume"))] {
+            if ui.radio(now == r, l).clicked() {
+                self.set_rule(&m.volume, r);
+                ui.close();
             }
         }
     }
@@ -567,6 +654,8 @@ struct VolumeRow {
     online: bool,
     count: usize,
     roots: Vec<Vec<FolderRow>>,
+    /// Branché, et peut être éjecté.
+    plugged: Option<shelfcraft_engine::Mounted>,
 }
 
 struct FolderRow {

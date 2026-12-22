@@ -1,5 +1,5 @@
 //! Les outils : définitions et exécution sur le moteur. Aucun ne supprime, ne déplace ni ne renomme
-//! quoi que ce soit.
+//! un fichier existant ; un import, qui copie, attend l'accord de l'utilisateur dans l'app.
 
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -48,6 +48,7 @@ pub fn definitions() -> Value {
         tool("search_photos", tr("Chercher des photos"), true, tr("Photos qui remplissent tous les critères donnés, avec leurs notes et l'essentiel de la prise de vue. Sans critère : toute la bibliothèque."), json!({
             "folder_id": int(tr("Dossier, sous-dossiers compris (id de get_library).")),
             "volume_id": s(tr("Disque (id de get_library).")),
+            "import_id": int(tr("Photos de cet import (id de import_status).")),
             "missing": {"type": "boolean", "description": tr("Seulement les photos dont le fichier est introuvable.")},
             "rating_min": rating(tr("Note minimale, en étoiles.")),
             "rating_max": rating(tr("Note maximale, en étoiles.")),
@@ -80,6 +81,28 @@ pub fn definitions() -> Value {
             "rotate": {"type": "string", "enum": ["left", "right"], "description": tr("Pivote d'un quart de tour, dans les métadonnées seulement.")},
         }), &["photo_ids"]),
         tool("save_metadata", tr("Enregistrer les métadonnées"), false, tr("Écrit les notes en attente dans les fichiers .xmp, quand l'utilisateur a choisi l'écriture à la demande."), json!({}), &[]),
+        tool("list_volumes", tr("Voir les disques branchés"), true, tr("Cartes et disques externes branchés en ce moment, avec leur place libre."), json!({}), &[]),
+        tool("read_volume", tr("Voir le contenu d'une carte"), true, tr("Photos d'une carte, d'un disque ou d'un dossier avant l'import : par jour, par type, et lesquelles sont déjà importées."), json!({
+            "volume_id": s(tr("Disque (id de list_volumes).")),
+            "path": s(tr("Ou un dossier, chemin complet.")),
+            "offset": int(tr("Photos à sauter, pour lire la suite.")),
+            "limit": int(tr("Photos à renvoyer, 50 si absent, 500 au plus.")),
+        }), &[]),
+        tool("import_photos", tr("Proposer un import"), false, tr("Propose de copier des photos vers un dossier, ou de les suivre sur place. L'utilisateur accepte ou refuse dans l'app : suis la réponse et l'avancement avec import_status. Les originaux ne sont jamais modifiés, et aucun fichier existant n'est remplacé."), json!({
+            "volume_id": s(tr("Disque (id de list_volumes).")),
+            "path": s(tr("Ou un dossier, chemin complet.")),
+            "mode": {"type": "string", "enum": ["copy", "index"], "description": tr("copy : copier vers destination (par défaut) ; index : suivre tout le dossier sur place.")},
+            "destination": s(tr("Dossier existant où copier, chemin complet.")),
+            "subfolders": s(tr("Modèle de sous-dossiers, « / » entre les niveaux : {year}/{date}. Variables : date, time, year, month, day, camera, lens, original name, counter, project.")),
+            "rename": s(tr("Modèle de nom, par exemple {date}_{counter}. Absent : les noms d'origine sont gardés.")),
+            "project": s(tr("Valeur de {project}.")),
+            "keywords": words(tr("Mots-clés à ajouter ; « Lieu|Paris » pour une hiérarchie.")),
+            "days": words(tr("Seulement ces jours, AAAA-MM-JJ.")),
+            "kinds": {"type": "array", "items": {"type": "string", "enum": kinds}, "description": tr("Types de fichier acceptés.")},
+            "names": words(tr("Seulement ces fichiers.")),
+            "include_known": {"type": "boolean", "description": tr("Reprendre aussi les photos déjà importées.")},
+        }), &[]),
+        tool("import_status", tr("Suivre un import"), true, tr("Import en cours ou dernier import, et historique."), json!({}), &[]),
         tool("undo", tr("Annuler"), false, tr("Annule la dernière modification si elle vient d'un agent."), json!({}), &[]),
     ])
 }
@@ -103,6 +126,7 @@ fn ids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PhotoId>, D::Error> {
 struct Search {
     folder_id: Option<FolderId>,
     volume_id: Option<String>,
+    import_id: Option<i64>,
     missing: bool,
     rating_min: Option<u8>,
     rating_max: Option<u8>,
@@ -169,6 +193,10 @@ pub fn call(e: &Engine, name: &str, args: &Value) -> Res<Reply> {
             let n = e.save_metadata();
             Ok(vec![Content::Json(json!({"photos_to_write": n}))])
         }
+        "list_volumes" => crate::import::volumes(e),
+        "read_volume" => crate::import::contents(e, parse(args)?),
+        "import_photos" => crate::import::import(e, parse(args)?),
+        "import_status" => crate::import::status(e),
         "undo" => Ok(vec![Content::Json(json!({"undone": e.undo_agent()?}))]),
         _ => Err(tf!("Outil inconnu : {nom}", nom = name)),
     }
@@ -236,6 +264,7 @@ fn search(e: &Engine, s: Search) -> Res<Reply> {
     };
     let lib = e.library();
     let scope = match (s.folder_id, s.volume_id) {
+        _ if s.import_id.is_some() => Scope::Import(s.import_id.unwrap_or_default()),
         (Some(f), _) if !lib.folders.contains_key(&f) => return Err(tf!("dossier {id} inconnu : voir get_library", id = f)),
         (Some(f), _) => Scope::Folder(f),
         (None, Some(v)) => Scope::Volume(v),

@@ -6,7 +6,7 @@ use crate::app::{App, Mode, Start};
 use crate::commands::Cmd;
 use crate::settings::Page;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
 use shelfcraft_core::settings::{HOME_VAR, Theme, XmpMode};
 use shelfcraft_core::*;
 use std::path::{Path, PathBuf};
@@ -76,6 +76,8 @@ fn open(dir: PathBuf, folders: Vec<PathBuf>, one: MutexGuard<'static, ()>) -> H 
         });
     let mut h = H { h, dir, _one: one };
     h.state_mut().window_menu = false;
+    // Une vraie carte branchée pendant les tests n'ouvre rien.
+    h.state_mut().settings.offer = Offer::Never;
     settle(&mut h);
     h
 }
@@ -386,6 +388,31 @@ fn cent_mille_photos() {
 fn captures() {
     let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
     let mut h = harness("captures", 0);
+    // L'import, avant que ces photos soient dans la bibliothèque.
+    let dest = h.dir.join("Photos");
+    h.state_mut().settings.import = ImportPrefs { dest: Some(dest), subfolders: true, project: "Vosges".into(), ..Default::default() };
+    for (name, theme, lang) in [("import", Theme::Dark, "fr"), ("import-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        h.state_mut().settings.theme = theme;
+        let ctx = h.ctx.clone();
+        crate::theme::choose(&ctx, theme);
+        read_card(&mut h, &photos);
+        let v = h.state_mut().import.as_mut().unwrap();
+        (v.mode, v.rename) = (ImportMode::Copy, true);
+        h.run_steps(3);
+        std::thread::sleep(Duration::from_millis(600));
+        settle(&mut h);
+        shot(&mut h, name);
+        key(&mut h, Key::Escape);
+        h.state_mut().open_settings(Page::Import);
+        h.run_steps(4);
+        shot(&mut h, &format!("pref-{name}"));
+        key(&mut h, Key::Escape);
+    }
+    i18n::set_ui(Lang::FR);
+    h.state_mut().settings.theme = Theme::Dark;
+    let ctx = h.ctx.clone();
+    crate::theme::choose(&ctx, Theme::Dark);
     h.state_mut().add_folders(std::slice::from_ref(&photos));
     settle(&mut h);
     std::thread::sleep(Duration::from_millis(500));
@@ -435,4 +462,161 @@ fn captures() {
 fn e_undo(h: &mut H) {
     let _ = h.state().engine.undo();
     let _ = h.state().engine.redo();
+}
+
+/// Une « carte » : un dossier avec des photos de deux jours, et une vidéo.
+fn card(h: &H) -> PathBuf {
+    let d = h.dir.join("Carte/DCIM/100");
+    std::fs::create_dir_all(&d).unwrap();
+    for k in 0..8u8 {
+        let p = d.join(format!("P{k:03}.jpg"));
+        image::RgbImage::from_fn(300, 200, |x, _| image::Rgb([x as u8, k * 30, 90])).save(&p).unwrap();
+        let day = 1_760_000_000 + (k as u64 / 5) * 86_400;
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(day)).unwrap();
+    }
+    std::fs::write(d.join("V1.MP4"), b"video").unwrap();
+    h.dir.join("Carte")
+}
+
+fn until(h: &mut H, what: &str, ok: impl Fn(&App) -> bool) {
+    let t = Instant::now();
+    while !ok(h.state()) {
+        assert!(t.elapsed() < Duration::from_secs(30), "{what}");
+        h.step();
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    h.run_steps(3);
+}
+
+fn chosen(h: &H) -> usize {
+    h.state().import.as_ref().unwrap().chosen().len()
+}
+
+fn read_card(h: &mut H, root: &Path) {
+    h.state_mut().open_import(Some(root));
+    until(h, "lecture de la carte", |a| a.import.as_ref().is_some_and(|v| v.browse.as_ref().is_some_and(|b| b.shelf().done())));
+    settle(h);
+}
+
+#[test]
+fn fenetre_d_import() {
+    let mut h = harness("import", 0);
+    let root = card(&h);
+    let before = photos(&root);
+    let dest = h.dir.join("Arrivée");
+    std::fs::create_dir_all(&dest).unwrap();
+    h.state_mut().settings.import = ImportPrefs { dest: Some(dest.clone()), subfolders: true, ..Default::default() };
+    read_card(&mut h, &root);
+    h.state_mut().import.as_mut().unwrap().mode = ImportMode::Copy;
+    h.run_steps(4);
+    assert_eq!(chosen(&h), 8);
+    h.get_by_label("Tout décocher").click();
+    h.run_steps(3);
+    assert_eq!(chosen(&h), 0);
+    // Une case, puis ⇧ jusqu'à la quatrième.
+    let at = |h: &H, n: &str| h.get_by_label(n).rect().center();
+    let (a, d) = (at(&h, "P000.jpg"), at(&h, "P003.jpg"));
+    click(&mut h, a, Modifiers::NONE);
+    assert_eq!(chosen(&h), 1);
+    click(&mut h, d, Modifiers::SHIFT);
+    assert_eq!(chosen(&h), 4);
+    // Tout le second jour.
+    let second = h.get_all_by_role(egui::accesskit::Role::CheckBox).filter_map(|n| n.accesskit_node().label()).filter(|l| l.starts_with("Tout le")).nth(1).unwrap();
+    h.get_by_label(&second).click();
+    h.run_steps(3);
+    assert_eq!(chosen(&h), 7);
+    // Les touches de tri ne traversent pas la fenêtre.
+    key(&mut h, Key::P);
+    assert!(h.state().import.is_some());
+    assert!(!h.state().import.as_ref().unwrap().rename, "le renommage est toujours décoché au départ");
+    h.get_by_label("Renommer les copies").click();
+    h.run_steps(3);
+    h.state_mut().settings.import.rename = "Mer-{compteur:2}".into();
+    std::thread::sleep(Duration::from_millis(200));
+    settle(&mut h);
+    shot(&mut h, "import-test");
+    h.get_by_label("Importer 7 photos").click();
+    h.run_steps(3);
+    assert!(h.state().import.is_none(), "la fenêtre se ferme, le tri peut commencer");
+    until(&mut h, "import", |a| !a.engine.importing() && a.photos.len() == 7);
+    assert!(matches!(h.state().scope, Scope::Import(_)));
+    settle(&mut h);
+    let copies = photos(&dest);
+    assert_eq!(copies.len(), 7);
+    assert!(copies.iter().all(|c| c.0.file_name().unwrap().to_string_lossy().starts_with("Mer-") && before.iter().any(|b| b.1 == c.1)));
+    assert_eq!(photos(&root), before, "la carte n'a pas bougé");
+    until(&mut h, "compteurs", |a| a.facets.recent == 7);
+    assert!(h.query_by_label("Imports récents").is_some());
+    shot(&mut h, "import-fini");
+    // La fois suivante, seule la huitième est nouvelle.
+    read_card(&mut h, &root);
+    h.state_mut().import.as_mut().unwrap().mode = ImportMode::Copy;
+    h.run_steps(3);
+    assert_eq!(chosen(&h), 1);
+    assert!(!h.state().import.as_ref().unwrap().rename);
+    key(&mut h, Key::Escape);
+    assert!(h.state().import.is_none());
+    run(&mut h, Cmd::Imports);
+    assert!(h.query_by_label("Historique des imports").is_some());
+    shot(&mut h, "historique");
+}
+
+#[test]
+fn disque_branche_et_agent() {
+    use shelfcraft_engine::{Ask, Mounted, Phase};
+    let mut h = harness("branche", 3);
+    let root = card(&h);
+    let ctx = h.ctx.clone();
+    let plug = |h: &mut H, uuid: &str, card: bool, read_only: bool, offer: Offer| {
+        let a = h.state_mut();
+        a.settings.offer = offer;
+        (a.banner, a.dialogs) = (None, Vec::new());
+        a.plugged_in(&ctx, Mounted { volume: Volume { uuid: uuid.into(), name: "D".into(), mount: root.clone(), removable: true, read_only }, card });
+        let seen = (a.dialogs.len(), a.banner.is_some());
+        (a.banner, a.dialogs) = (None, Vec::new());
+        a.settings.offer = Offer::Never;
+        seen
+    };
+    assert_eq!(plug(&mut h, "N", true, false, Offer::Window), (1, false));
+    assert_eq!(plug(&mut h, "N", true, false, Offer::Banner), (0, true));
+    assert_eq!(plug(&mut h, "N", true, false, Offer::Never), (0, false));
+    assert_eq!(plug(&mut h, "N", false, true, Offer::Window), (0, false), "image disque d'un logiciel");
+    assert_eq!(plug(&mut h, "N", true, true, Offer::Window), (1, false), "carte verrouillée");
+    let v = Volume { uuid: "ABC".into(), name: "LUMIX".into(), mount: root.clone(), removable: true, ..Default::default() };
+    h.state_mut().dialogs.push(crate::dialogs::Dialog::Plugged(Mounted { volume: v.clone(), card: true }, OnPlug::Ask));
+    h.run_steps(3);
+    shot(&mut h, "branche");
+    h.get_by_label("Ignorer ce volume").click();
+    h.run_steps(3);
+    h.get_by_label("Ignorer").click();
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty() && h.state().import.is_none());
+    assert_eq!(Settings::load().volumes.get("ABC").map(|r| r.on_plug), Some(OnPlug::Ignore), "retenu");
+    assert_eq!(plug(&mut h, "ABC", true, false, Offer::Window), (0, false), "ignoré");
+    // L'agent demande : rien sans clic, et Entrée ne vaut pas accord.
+    let dest = h.dir.join("Agent");
+    std::fs::create_dir_all(&dest).unwrap();
+    let e = h.state().engine.clone();
+    let b = e.browse(&root).unwrap();
+    while !b.shelf().done() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ids = b.shelf().items.iter().map(|p| p.id).collect();
+    let ask = || Ask::new(&b, &ids, ImportOptions { dest: dest.clone(), ..Default::default() }, true);
+    e.ask_import(ask()).unwrap();
+    until(&mut h, "demande", |a| !a.dialogs.is_empty());
+    shot(&mut h, "agent");
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialogs.len(), 1);
+    h.get_by_label("Refuser").click();
+    h.run_steps(3);
+    assert_eq!(e.import_state().unwrap().phase, Phase::Refused);
+    assert!(photos(&dest).is_empty());
+    e.ask_import(ask()).unwrap();
+    until(&mut h, "demande", |a| !a.dialogs.is_empty());
+    h.get_by_label("Importer").click();
+    h.run_steps(3);
+    until(&mut h, "import", |a| !a.engine.importing());
+    assert_eq!((e.import_state().unwrap().phase, photos(&dest).len()), (Phase::Done, 8));
+    b.cancel();
 }

@@ -5,7 +5,8 @@ use crate::settings::Page;
 use crate::theme;
 use crate::widgets::*;
 use egui::{Align, Frame, Key, Layout, Margin, Modal, Modifiers, RichText, Stroke, Ui, vec2};
-use shelfcraft_core::{PhotoId, tf, tn, tr};
+use shelfcraft_core::{ImportMode, OnPlug, PhotoId, tf, tn, tr};
+use shelfcraft_engine::{Ask, Mounted};
 use std::time::Duration;
 
 pub enum Dialog {
@@ -16,6 +17,12 @@ pub enum Dialog {
     Settings(Page),
     RemoveSource(i64, String),
     Forget(Vec<PhotoId>),
+    /// Un disque vient d'être branché ; que faire la prochaine fois.
+    Plugged(Mounted, OnPlug),
+    Imports,
+    /// Un agent propose un import.
+    AgentImport(Box<Ask>),
+    QuitImport,
 }
 
 impl App {
@@ -96,6 +103,96 @@ impl App {
                             close = true;
                         }
                         close |= ui.button(tr("Annuler")).clicked();
+                    });
+                }
+                Dialog::Plugged(m, next) => {
+                    let v = m.volume.clone();
+                    ui.horizontal(|ui| {
+                        self.icon(ui, if m.card { "sh-card" } else { "sh-drive" }, 20.0, theme::accent());
+                        ui.heading(tf!("« {nom} » est branché.", nom = v.name));
+                    });
+                    ui.label(if m.card { tr("Cette carte vient d'un appareil photo. Tu peux copier ses photos et commencer à les trier tout de suite.") } else { tr("Tu peux suivre les photos de ce disque là où elles sont, ou les copier ailleurs.") });
+                    section(ui, tr("Pour ce disque, à l'avenir"));
+                    for (r, l) in [(OnPlug::Ask, tr("Toujours proposer")), (OnPlug::Index, tr("Indexer sur place")), (OnPlug::Ignore, tr("Ignorer ce volume"))] {
+                        ui.radio_value(next, r, l);
+                    }
+                    let go = match next {
+                        OnPlug::Ask => tr("Importer…"),
+                        OnPlug::Index => tr("Indexer sur place"),
+                        OnPlug::Ignore => tr("Ignorer"),
+                    };
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, go) || enter {
+                            self.set_rule(&v, *next);
+                            match next {
+                                OnPlug::Ask => self.open_import(Some(&v.mount)),
+                                OnPlug::Index => self.add_folders(std::slice::from_ref(&v.mount)),
+                                OnPlug::Ignore => {}
+                            }
+                            close = true;
+                        }
+                        close |= ui.button(tr("Plus tard")).clicked();
+                    });
+                }
+                Dialog::Imports => {
+                    close |= self.imports_body(ui);
+                    buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
+                }
+                Dialog::AgentImport(ask) => {
+                    let (o, n) = (&ask.options, ask.items.len());
+                    ui.heading(tr("Un agent IA propose un import"));
+                    if o.mode == ImportMode::Copy {
+                        let size = crate::import::size_text(ask.items.iter().map(|i| i.size).sum());
+                        ui.label(tn!(n, "Copier {n} photo ({taille}) depuis « {nom} » ?", "Copier {n} photos ({taille}) depuis « {nom} » ?", taille = size, nom = ask.from()));
+                        faint(ui, &tf!("Dans {dossier}", dossier = o.dest.display()));
+                    } else {
+                        ui.label(tf!("Suivre sur place les photos de « {nom} » ?", nom = ask.from()));
+                        faint(ui, &ask.root.display().to_string());
+                    }
+                    for (on, t) in [
+                        (!o.folders.is_empty(), tf!("Sous-dossiers : {modèle}", modèle = o.folders)),
+                        (o.rename.is_some(), tf!("Copies renommées : {modèle}", modèle = o.rename.as_deref().unwrap_or_default())),
+                        (!o.keywords.is_empty(), tf!("Mots-clés : {mots}", mots = o.keywords.join(", "))),
+                    ] {
+                        if on {
+                            faint(ui, &t);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    faint(ui, tr("Les originaux ne sont ni modifiés ni supprimés."));
+                    // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
+                    let mut done = None;
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, if o.mode == ImportMode::Copy { tr("Importer") } else { tr("Indexer sur place") }) {
+                            done = Some(true);
+                        }
+                        if ui.button(tr("Refuser")).clicked() || esc {
+                            done = Some(false);
+                        }
+                    });
+                    match done {
+                        Some(true) => {
+                            self.launch_import((**ask).clone());
+                            // Refusé par le moteur (destination disparue…) : l'agent doit le savoir.
+                            self.engine.refuse_import();
+                        }
+                        Some(false) => self.engine.refuse_import(),
+                        None => {}
+                    }
+                    close |= done.is_some();
+                }
+                Dialog::QuitImport => {
+                    ui.heading(tr("Un import est en cours"));
+                    ui.label(tr("Quitter l'arrête. Les photos déjà copiées sont complètes, et les autres seront proposées la prochaine fois."));
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, tr("Continuer l'import")) || enter {
+                            close = true;
+                        }
+                        if ui.button(tr("Arrêter et quitter")).clicked() {
+                            self.leave = true;
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                            close = true;
+                        }
                     });
                 }
             }
