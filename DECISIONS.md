@@ -90,6 +90,18 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Recherche partout** : tous les mots sont exigés, sans tenir compte des accents ni de la casse, chacun pouvant se trouver dans un champ différent.
 - **Agents IA** : ils créent et remplissent des collections, annulables ; en supprimer une demande un clic dans l'app.
 
+## Rangement
+
+- **Journal d'abord** : chaque déplacement est écrit dans le catalogue (migration 4), sur le disque, avant d'être fait. Au démarrage, un rangement interrompu est remis d'aplomb : chaque photo est à un seul endroit, complète, et l'annulation reste possible. Testé en tuant le processus à chaque étape, 205 fois.
+- **Jamais d'écrasement** : `renamex_np` avec `RENAME_EXCL` refuse un nom pris, même s'il vient d'apparaître. Sur un disque qui ne le connaît pas, le nom est d'abord réservé par un fichier vide.
+- **Autre disque** : copie, relecture sur le disque, comparaison BLAKE3, puis original à la Corbeille. Une copie incomplète porte un nom provisoire.
+- **Annuler** : un rangement s'annule en entier, avec une confirmation, et ne se rétablit pas avec `⇧⌘Z` : il suffit de le relancer. Les copies faites vont à la Corbeille. Les notes posées entre-temps restent.
+- **RAW + JPEG** : le groupe suit la règle du RAW, sinon une paire pourrait être séparée.
+- **Règles** : un fichier TOML par jeu, clés en anglais, disque désigné par son nom et son identifiant. Un fichier illisible est signalé et laissé tel quel.
+- **« Toutes les règles s'appliquent »** : le premier déplacement gagne, les autres actions s'additionnent.
+- **Après un import** : la simulation s'ouvre, rien n'est appliqué d'office.
+- **Agents IA** : ils simulent librement ; appliquer et annuler demandent un clic. Une simulation remplacée ne peut plus être appliquée.
+
 ## Performance
 
 - Rien de ce qui touche au disque ne passe par le fil de l'interface.
@@ -114,6 +126,8 @@ V0.2, 22 décembre 2026 : les deux versions mesurées à la suite, deux fois, su
 
 V0.3, 22 décembre 2026, face à la V0.2 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,10 à 1,14 s puis 1,08 à 1,10 s ; mémoire : 208 à 213 Mo puis 208 à 215 Mo). Avec 100 000 photos fictives : défilement 1,3 ms en médiane et 3,7 ms au pire ; comparaison 2,0 ms et 3,9 ms ; recherche partout 11 à 14 ms. Après un changement qui touche tout, comme empiler ou filtrer par mot-clé, une image isolée peut prendre jusqu'à 39 ms.
 
+V0.4, 22 décembre 2026, face à la V0.3 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,01 à 1,07 s puis 1,00 à 1,01 s ; mémoire : 209 à 216 Mo puis 209 à 211 Mo). Simuler le rangement de 100 000 fichiers par dix règles prend 1,3 s, à côté de l'interface : 3,2 ms au pire par image pendant ce temps, 0,7 ms en médiane en faisant défiler le tableau.
+
 ## Limites connues
 
 - Les RAW s'affichent avec leur aperçu intégré. Certains sont petits : 960 × 720 sur des DNG de drone DJI.
@@ -124,3 +138,5 @@ V0.3, 22 décembre 2026, face à la V0.2 dans les mêmes conditions : aucun éca
 - L'app n'est pas notariée par Apple.
 - Deux cartes formatées à la même seconde en exFAT ont le même UUID : ShelfCraft les confond.
 - Les vidéos ne sont pas importées.
+- Lightroom ne suit pas les photos déplacées par ShelfCraft.
+- Un rangement ne supprime pas les dossiers vides qu'il laisse derrière lui.

@@ -6,13 +6,13 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.3.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.4.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
 ## Your photos are never modified
 
-ShelfCraft changes neither the contents, name, date nor location of a photo, and deletes none, memory cards included. For your photos, the app writes to four places only:
+ShelfCraft never changes the contents or date of a photo. It only moves one when you ask, with “Sort” (see below): a confirmation tells you how many files are involved, and everything can be undone. No file is replaced or erased: whatever has to go is moved to the Trash. For your photos, the app writes to five places only:
 
 | What | Where |
 |---|---|
@@ -20,6 +20,7 @@ ShelfCraft changes neither the contents, name, date nor location of a photo, and
 | Thumbnails (rebuilt if deleted) | `~/Library/Caches/ShelfCraft` |
 | `.xmp` files | next to rated photos |
 | Copies made by an import | in the folder you choose, never replacing a file |
+| Sorted photos | in the folders given by your rules, or chosen by hand |
 
 Automated tests compare the hash of the photos before and after operations.
 
@@ -29,6 +30,7 @@ Automated tests compare the hash of the photos before and after operations.
 - **Folders in place**: add a folder and its subfolders follow. Changes made in the Finder or by another app show up by themselves.
 - **External disks**: recognized by their identifier, not their name. An unplugged disk keeps its photos, thumbnails and ratings on screen; pending XMP files are written when it comes back.
 - **Import**: cards and disks you plug in, with verified copies, optional subfolders and renaming (see below).
+- **Sorting by rules**: “if… then…”, with a simulation, a log and undo (see below).
 - **Views**: grid, loupe with zoom, side-by-side comparison with linked zoom, survey of several photos, full screen, filmstrip.
 - **Collections**: albums, sets, smart collections that fill themselves, quick collection (see below).
 - **Stacks**: a RAW and its JPEG of the same name are grouped; `⌘G` stacks the photos you choose.
@@ -58,6 +60,8 @@ The app starts in French. To switch: « Préférences… » (`⌘,`) › « Gén
 | `⌘K` | add keywords (`Place\|Paris` makes a hierarchy) |
 | `⌘F` | search everywhere (Escape takes you back) |
 | `⇧⌘I` | import photos |
+| `⇧⌘R` | sort by rules |
+| `⇧⌘M` | move to a folder |
 | `⌘Z` `⇧⌘Z` | undo, redo |
 
 The full list is in “Help › Keyboard shortcuts…”.
@@ -94,6 +98,27 @@ Good to know:
 - “Recent imports”, on the left, keeps the imports of the last 30 days. The full history is in “File › Import history…”.
 - For each disk: always offer, index in place or ignore (right-click its name). Window, banner or nothing at all: “Preferences › Import”.
 
+## Sorting by rules
+
+“File › Sort by rules…” (`⇧⌘R`) sorts the selection, a folder, a collection or the whole library. Right-clicking a folder or a collection opens the same window.
+
+1. Write your rules on the left. A rule has conditions (camera, lens, date, ISO, rating, keyword…) and one action: move, copy, add to a collection, add a keyword or set a color.
+2. The destination folder accepts variables: `Photos/{year}/{camera}`, `Clients/{keyword:Client}`. The latter takes what follows `Client|` in the photo's keywords.
+3. On the right, the table shows where each photo would go. **Nothing has moved yet.** Conflicts, photos waiting for a disk and photos no rule takes are in separate tabs.
+4. Click “Apply”, then confirm.
+
+Good to know:
+
+- Rules apply in order. Either the first match wins, or they all apply; a photo is then moved only once.
+- A RAW, its JPEG and their XMP files always go together, based on the RAW. Ratings and collections follow.
+- If a name is taken, a number is added or the photo stays where it is: your choice.
+- To another disk, each copy is read back and compared, then the original goes to the Trash. An unplugged disk puts the rule on hold.
+- A photo without a capture date uses the file date; the table says so.
+- `⌘Z` undoes the last sort. “File › Sorting log…” also undoes older ones, even after quitting the app or a crash.
+- To sort after each import: “After the import”, in the import window. The simulation opens at the end and waits for your approval.
+- To move photos without a rule: `⇧⌘M`.
+- Rules are readable TOML files, in `~/Library/Application Support/ShelfCraft/regles`. The `…` menu imports and exports them.
+
 ## With Lightroom, LightCraft and others
 
 Ratings go to an `.xmp` file with the same name as the photo, using Lightroom Classic's fields (`xmp:Rating`, `xmp:Label`, `tiff:Orientation`, `dc:subject`, `lr:hierarchicalSubject`). Existing XMP files are read, and what ShelfCraft does not handle, such as develop settings, is left untouched.
@@ -105,6 +130,7 @@ Good to know:
 - A rejected photo is rated `-1`, as Lightroom does. “Picked” has no common field: LightCraft reads it, Lightroom does not.
 - LightCraft ignores the rotation written in an XMP.
 - French Lightroom expects “Rouge”, “Jaune”…: choose this in “Preferences › Metadata (XMP)”.
+- Lightroom does not follow a photo moved by another app: it reports it missing, and you have to show it the new folder.
 - When a RAW and a JPEG share a name, `IMG_1.xmp` belongs to the RAW and `IMG_1.JPG.xmp` to the JPEG.
 
 ## Install
@@ -207,9 +233,17 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 | `read_volume` | content of a card or folder, before importing |
 | `import_photos` | offer an import, which you accept or decline in the app |
 | `import_status` | answer, progress and import history |
+| `list_rule_sets` | saved rule sets |
+| `save_rule_set` | create or change a rule set |
+| `simulate_rules` | simulate sorting by rules |
+| `simulate_move` | simulate a sort chosen photo by photo |
+| `read_simulation` | read a simulation, page by page |
+| `apply_simulation` | suggest applying it, which you accept or decline in the app |
+| `list_operations` | answer, progress and sorting log |
+| `undo_operation` | suggest undoing a sort |
 | `undo` | undo the last change, if an agent made it |
 
-No tool deletes, moves or modifies a photo, and no import starts without your approval in the app. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except importing.
+No tool deletes or modifies a photo. No import and no move starts without your approval in the app. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except importing and sorting.
 
 ## Privacy
 
@@ -234,10 +268,10 @@ The bench reads the folder and writes nothing to it; its catalog is temporary. M
 | Measure | Result | Target |
 |---|---|---|
 | First thumbnail | 0.02 s | < 1 s |
-| 1,000 RAW files indexed with thumbnails | 1.1 s | < 20 s |
+| 1,000 RAW files indexed with thumbnails | 1.0 s | < 20 s |
 | Loupe, 1,920 px image | 7 ms | < 50 ms |
 | Loupe, Retina screen, no preloading | 54 ms | < 50 ms |
-| Peak memory | 217 MB | |
+| Peak memory | 211 MB | |
 
 In normal use, neighboring photos are prepared in advance.
 
@@ -245,11 +279,11 @@ In normal use, neighboring photos are prepared in advance.
 
 | Folder | Role |
 |---|---|
-| `crates/core` | Model, filters, sorting, name templates, settings, translations |
+| `crates/core` | Model, filters, sorting, name templates, rules, settings, translations |
 | `crates/media` | Format reading, EXIF, previews, color, XMP |
 | `crates/catalog` | SQLite database and migrations |
-| `crates/engine` | Indexing, importing, watching, cache, history, XMP writing |
-| `crates/platform-macos` | Disks and HEIC (Apple APIs) |
+| `crates/engine` | Indexing, importing, sorting, watching, cache, history, XMP writing |
+| `crates/platform-macos` | Disks, Trash and HEIC (Apple APIs) |
 | `crates/mcp` | MCP server, channel with the app, agent connection |
 | `crates/ui` | egui interface and end-to-end tests |
 | `apps/shelfcraft` | Launcher |

@@ -6,13 +6,13 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.3.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.4.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
 ## Vos photos ne sont jamais modifiées
 
-ShelfCraft ne change ni le contenu, ni le nom, ni la date, ni l'emplacement d'une photo, et n'en supprime aucune, sur une carte mémoire non plus. Pour vos photos, l'app n'écrit qu'à quatre endroits :
+ShelfCraft ne change jamais le contenu ni la date d'une photo. Elle n'en déplace que si vous le demandez, avec « Ranger » (voir plus bas) : une confirmation dit combien de fichiers sont concernés, et tout s'annule. Aucun fichier n'est remplacé ni effacé : ce qui doit partir va à la Corbeille. Pour vos photos, l'app n'écrit qu'à cinq endroits :
 
 | Quoi | Où |
 |---|---|
@@ -20,6 +20,7 @@ ShelfCraft ne change ni le contenu, ni le nom, ni la date, ni l'emplacement d'un
 | Vignettes (elles se refont si on les supprime) | `~/Library/Caches/ShelfCraft` |
 | Fichiers `.xmp` | à côté des photos notées |
 | Copies faites par un import | dans le dossier choisi, sans jamais remplacer un fichier |
+| Photos rangées | dans les dossiers donnés par vos règles, ou choisis à la main |
 
 Les tests automatiques comparent l'empreinte des photos avant et après les opérations.
 
@@ -29,6 +30,7 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 - **Dossiers sur place** : ajoutez un dossier, ses sous-dossiers suivent. Les changements faits dans le Finder ou par une autre app apparaissent tout seuls.
 - **Disques externes** : reconnus par leur identifiant, pas par leur nom. Débranché, un disque garde ses photos, ses vignettes et ses notes à l'écran ; les XMP en attente sont écrits quand il revient.
 - **Import** : cartes et disques branchés, avec copie vérifiée, sous-dossiers et renommage facultatifs (voir plus bas).
+- **Rangement par règles** : « si… alors… », avec simulation, journal et annulation (voir plus bas).
 - **Vues** : grille, loupe avec zoom, comparaison de deux photos au zoom lié, ensemble de plusieurs photos, plein écran, pellicule.
 - **Collections** : albums, ensembles, collections dynamiques qui se remplissent seules, collection rapide (voir plus bas).
 - **Piles** : un RAW et son JPEG de même nom sont groupés ; `⌘G` empile les photos de votre choix.
@@ -56,6 +58,8 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 | `⌘K` | ajouter des mots-clés (`Lieu\|Paris` crée une hiérarchie) |
 | `⌘F` | rechercher partout (Échap revient où vous étiez) |
 | `⇧⌘I` | importer des photos |
+| `⇧⌘R` | ranger par règles |
+| `⇧⌘M` | déplacer vers un dossier |
 | `⌘Z` `⇧⌘Z` | annuler, rétablir |
 
 La liste complète est dans « Aide › Raccourcis clavier… ».
@@ -92,6 +96,27 @@ Branchez une carte ou un disque : ShelfCraft propose l'import. La fenêtre s'ouv
 - « Imports récents », à gauche, garde les imports des 30 derniers jours. L'historique complet est dans « Fichier › Historique des imports… ».
 - Pour chaque disque : toujours proposer, indexer sur place ou ignorer (clic droit sur son nom). Fenêtre, bandeau ou rien du tout : « Préférences › Import ».
 
+## Ranger par règles
+
+« Fichier › Ranger par règles… » (`⇧⌘R`) range la sélection, un dossier, une collection ou toute la bibliothèque. Un clic droit sur un dossier ou une collection ouvre la même fenêtre.
+
+1. À gauche, écrivez vos règles. Une règle a des conditions (boîtier, objectif, date, ISO, note, mot-clé…) et une action : déplacer, copier, ajouter à une collection, ajouter un mot-clé ou mettre une couleur.
+2. Le dossier de destination accepte des variables : `Photos/{année}/{boîtier}`, `Clients/{mot-clé:Client}`. Cette dernière prend ce qui suit `Client|` dans les mots-clés de la photo.
+3. À droite, le tableau montre où irait chaque photo. **Rien n'a encore bougé.** Les conflits, les photos en attente d'un disque et celles qu'aucune règle ne prend sont dans des onglets à part.
+4. Cliquez sur « Appliquer », puis confirmez.
+
+À savoir :
+
+- Les règles s'appliquent dans l'ordre. Soit la première qui correspond gagne, soit toutes s'appliquent ; une photo n'est alors déplacée qu'une fois.
+- Un RAW, son JPEG et leurs XMP vont toujours ensemble, d'après le RAW. Notes et collections suivent.
+- Si un nom est déjà pris, un numéro est ajouté, ou la photo reste où elle est : à vous de choisir.
+- Vers un autre disque, chaque copie est relue et comparée, puis l'original va à la Corbeille. Un disque débranché met la règle en attente.
+- Une photo sans date de prise de vue utilise celle du fichier ; le tableau le signale.
+- `⌘Z` annule le dernier rangement. « Fichier › Journal des rangements… » annule aussi les anciens, même après avoir quitté l'app ou après un arrêt brutal.
+- Pour ranger après chaque import : « Après l'import », dans la fenêtre d'import. La simulation s'ouvre à la fin, et attend votre accord.
+- Pour déplacer des photos sans règle : `⇧⌘M`.
+- Les règles sont des fichiers TOML lisibles, dans `~/Library/Application Support/ShelfCraft/regles`. Le menu `…` les importe et les exporte.
+
 ## Avec Lightroom, LightCraft et les autres
 
 Les notes vont dans un fichier `.xmp` du même nom que la photo, avec les champs de Lightroom Classic (`xmp:Rating`, `xmp:Label`, `tiff:Orientation`, `dc:subject`, `lr:hierarchicalSubject`). Les XMP existants sont relus, et ce que ShelfCraft ne gère pas, comme les réglages de développement, n'est pas modifié.
@@ -103,6 +128,7 @@ Les notes vont dans un fichier `.xmp` du même nom que la photo, avec les champs
 - Une photo rejetée a la note `-1`, convention de Lightroom. « Retenue » n'a pas de champ commun : LightCraft la relit, Lightroom non.
 - LightCraft ignore la rotation écrite dans un XMP.
 - Lightroom en français attend « Rouge », « Jaune »… : le choix est dans « Préférences › Métadonnées (XMP) ».
+- Lightroom ne suit pas une photo déplacée par une autre app : il la dit manquante, et il faut lui montrer son nouveau dossier.
 - Si un RAW et un JPEG portent le même nom, `IMG_1.xmp` appartient au RAW et `IMG_1.JPG.xmp` au JPEG.
 
 ## Installer
@@ -205,9 +231,17 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 | `read_volume` | contenu d'une carte ou d'un dossier, avant l'import |
 | `import_photos` | proposer un import, que vous acceptez ou refusez dans l'app |
 | `import_status` | réponse, avancement et historique des imports |
+| `list_rule_sets` | jeux de règles enregistrés |
+| `save_rule_set` | créer ou modifier un jeu de règles |
+| `simulate_rules` | simuler un rangement par règles |
+| `simulate_move` | simuler un rangement choisi photo par photo |
+| `read_simulation` | lire une simulation, page par page |
+| `apply_simulation` | proposer de l'appliquer, ce que vous acceptez ou refusez dans l'app |
+| `list_operations` | réponse, avancement et journal des rangements |
+| `undo_operation` | proposer d'annuler un rangement |
 | `undo` | annuler la dernière modification, si elle vient d'un agent |
 
-Aucun outil ne supprime, ne déplace ni ne modifie une photo, et aucun import ne commence sans votre accord dans l'app. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf l'import.
+Aucun outil ne supprime ni ne modifie une photo. Aucun import et aucun déplacement ne commence sans votre accord dans l'app. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf l'import et le rangement.
 
 ## Confidentialité
 
@@ -232,10 +266,10 @@ Le bench lit le dossier sans rien y écrire ; son catalogue est temporaire. Mesu
 | Mesure | Résultat | Cible |
 |---|---|---|
 | Première vignette | 0,02 s | < 1 s |
-| 1 000 RAW indexés avec vignettes | 1,1 s | < 20 s |
+| 1 000 RAW indexés avec vignettes | 1,0 s | < 20 s |
 | Loupe, image de 1 920 px | 7 ms | < 50 ms |
 | Loupe, écran Retina, sans préchargement | 54 ms | < 50 ms |
-| Mémoire au plus haut | 217 Mo | |
+| Mémoire au plus haut | 211 Mo | |
 
 En usage normal, les photos voisines sont préparées d'avance.
 
@@ -243,11 +277,11 @@ En usage normal, les photos voisines sont préparées d'avance.
 
 | Dossier | Rôle |
 |---|---|
-| `crates/core` | Modèle, filtres, tris, modèles de noms, réglages, traductions |
+| `crates/core` | Modèle, filtres, tris, modèles de noms, règles, réglages, traductions |
 | `crates/media` | Lecture des formats, EXIF, aperçus, couleurs, XMP |
 | `crates/catalog` | Base SQLite et migrations |
-| `crates/engine` | Indexation, import, surveillance, cache, historique, écriture des XMP |
-| `crates/platform-macos` | Disques et HEIC (API d'Apple) |
+| `crates/engine` | Indexation, import, rangement, surveillance, cache, historique, écriture des XMP |
+| `crates/platform-macos` | Disques, Corbeille et HEIC (API d'Apple) |
 | `crates/mcp` | Serveur MCP, canal avec l'app, connexion aux agents |
 | `crates/ui` | Interface egui et tests de bout en bout |
 | `apps/shelfcraft` | Lanceur |

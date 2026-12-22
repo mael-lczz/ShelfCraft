@@ -1,5 +1,17 @@
 # Versions
 
+## 0.4.0, décembre 2026
+
+Ranger par règles. Première version qui déplace des fichiers, toujours après une confirmation.
+
+- Règles « si… alors… » : 21 critères, cinq actions (déplacer, copier, collection, mot-clé, couleur), dossiers à variables.
+- Plusieurs jeux de règles, enregistrés en TOML lisible, à importer et exporter.
+- Simulation avant / après : conflits, disques absents et photos non classées à part.
+- Déplacement avec les XMP et les paires RAW + JPEG. Vers un autre disque : copie vérifiée, puis original à la Corbeille.
+- Journal des rangements : chacun s'annule en entier, même après un redémarrage ou un arrêt brutal.
+- Déplacement à la main vers un dossier (`⇧⌘M`), et rangement proposé à la fin d'un import.
+- Agents IA : règles, simulations, rangement photo par photo et annulation, après accord dans l'app.
+
 ## 0.3.0, décembre 2026
 
 Comparer, regrouper et retrouver.
