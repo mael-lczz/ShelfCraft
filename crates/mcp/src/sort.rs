@@ -116,7 +116,7 @@ pub fn moves(e: &Engine, a: Moves) -> Res<Reply> {
     keep(e, SortAsk { name: tr("Choisi par un agent").into(), photos, how: SortHow::Folders(list, a.clash) })
 }
 
-fn keep(e: &Engine, ask: SortAsk) -> Res<Reply> {
+pub fn keep(e: &Engine, ask: SortAsk) -> Res<Reply> {
     let sim = Arc::new(e.simulate(&ask)?);
     let id = e.keep_sim(sim.clone());
     Ok(vec![Out::Json(page(id, &sim, None, 0, 50))])
@@ -189,7 +189,7 @@ pub fn apply(e: &Engine, a: Apply) -> Res<Reply> {
     waiting()
 }
 
-fn waiting() -> Res<Reply> {
+pub fn waiting() -> Res<Reply> {
     Ok(vec![Out::Json(json!({"status": "waiting_for_user", "note": tr("L'utilisateur accepte ou refuse dans l'app : list_operations donne la réponse et l'avancement.")}))])
 }
 
@@ -213,7 +213,7 @@ pub fn operations(e: &Engine) -> Res<Reply> {
             Phase::Stopped => "stopped",
             Phase::Refused => "refused_by_user",
         };
-        json!({"status": phase, "operation_id": (s.id != 0).then_some(s.id), "name": s.name, "is_undo": s.undo, "photos_done": s.done, "photos_total": s.total, "message": s.message,
+        json!({"status": phase, "operation_id": (s.id != 0).then_some(s.id), "kind": s.kind, "name": s.name, "is_undo": s.undo, "photos_done": s.done, "photos_total": s.total, "message": s.message,
             "errors": s.errors.iter().take(50).map(|(f, e)| json!({"file": f, "error": e})).collect::<Vec<_>>()})
     });
     let past: Vec<Value> = e.operations().iter().take(30).map(|o| {
@@ -223,7 +223,7 @@ pub fn operations(e: &Engine) -> Res<Reply> {
             OpState::Stopped => "stopped",
             OpState::Undone => "undone",
         };
-        json!({"operation_id": o.id, "date": date::iso(o.at), "name": o.name, "status": state, "undoes": o.undoes, "photos": o.done, "by_agent": o.agent})
+        json!({"operation_id": o.id, "date": date::iso(o.at), "kind": o.extra.kind, "name": o.name, "status": state, "undoes": o.undoes, "photos": o.done, "by_agent": o.agent})
     }).collect();
     Ok(vec![Out::Json(json!({"current": now, "history": past}))])
 }

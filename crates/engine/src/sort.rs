@@ -362,7 +362,7 @@ impl Inner {
         lib.operations.insert(op.id, op.clone());
         lib.rev += 1;
         drop(lib);
-        self.notice(tf!("« {nom} » a été interrompu : {n} photos sur {total} étaient faites. Le journal des rangements permet de les remettre à leur place.", nom = op.name, n = op.done, total = op.photos));
+        self.notice(tf!("« {nom} » a été interrompu : {n} photos sur {total} étaient faites. Le journal des opérations permet de les remettre à leur place.", nom = op.name, n = op.done, total = op.photos));
     }
 
     /// Copies d'un groupe inachevé dont l'original est toujours là, identique.

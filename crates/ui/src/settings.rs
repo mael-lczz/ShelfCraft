@@ -277,5 +277,8 @@ impl App {
             }
         }
         faint(ui, tr("Les deux sont compris à la lecture. Le changement vaut pour les prochaines couleurs posées."));
+        divider(ui);
+        section(ui, tr("Notes dans les photos"));
+        self.embed_kinds(ui);
     }
 }

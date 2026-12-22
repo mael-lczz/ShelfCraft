@@ -18,7 +18,7 @@ const INVALID_PARAMS: i64 = -32602;
 pub const MAX_LINE: usize = 96 << 20;
 
 fn instructions() -> &'static str {
-    tr("ShelfCraft est une bibliothèque de photos : elle indexe des dossiers sur place, sans jamais modifier ni supprimer une photo, et n'en déplace qu'avec l'accord de l'utilisateur. \
+    tr("ShelfCraft est une bibliothèque de photos : elle indexe des dossiers sur place, et ne déplace, ne renomme, ne modifie ou ne met à la Corbeille une photo qu'avec l'accord de l'utilisateur. \
 Les outils agissent dans l'app ouverte, sous les yeux de l'utilisateur ; elle s'ouvre au premier appel. \
 Démarche conseillée : get_library pour les disques, les dossiers et les valeurs possibles des filtres ; search_photos pour trouver des photos ; view_photos pour les voir en basse définition ; get_photos pour toutes leurs métadonnées. \
 mark_photos pose une note (0 à 5), un drapeau, une couleur, des mots-clés ou une rotation : rien n'est écrit dans la photo, seulement dans le catalogue et dans le fichier .xmp à côté. Chaque appel est une étape de l'historique, que l'utilisateur annule avec ⌘Z et toi avec undo. \
@@ -26,6 +26,7 @@ Une photo se désigne par son id, stable. Les mots-clés hiérarchiques s'écriv
 Un disque débranché (online: false) garde ses vignettes et ses métadonnées. \
 Pour organiser : list_collections, edit_collection (album, ensemble ou collection dynamique), fill_collection et stack_photos ; delete_collection attend l'accord de l'utilisateur. \
 Pour ranger les fichiers : simulate_rules (jeux de list_rule_sets et save_rule_set) ou simulate_move (choix photo par photo), read_simulation, puis apply_simulation, que l'utilisateur accepte ou refuse dans l'app ; list_operations donne la réponse, undo_operation propose de tout remettre à sa place. \
+Pour renommer : simulate_rename puis apply_simulation. Pour redresser des photos dans leurs fichiers : rotate_files. Pour les doublons : find_duplicates, view_photos en cas de doute, puis resolve_duplicates. \
 Pour encadrer des photos (marge et réglages de prise de vue) : list_frame_presets, preview_frame pour voir le résultat, puis make_frames, que l'utilisateur accepte ou refuse dans l'app. \
 Pour importer : list_volumes, read_volume, puis import_photos, que l'utilisateur accepte ou refuse dans l'app ; import_status donne la réponse et l'avancement. \
 Ne change que ce que l'utilisateur demande.")

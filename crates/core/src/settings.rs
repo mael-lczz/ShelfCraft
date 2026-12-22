@@ -83,6 +83,8 @@ pub struct Settings {
     pub frame_preset: String,
     /// Types de fichier dans lesquels les notes peuvent être écrites. Aucun par défaut.
     pub embed: Vec<crate::Kind>,
+    /// Dernier modèle du renommage par lots.
+    pub rename: String,
     /// Recherche de doublons : ressemblance exigée (0 stricte, 10 large), et analyse à reprendre.
     pub likeness: u8,
     pub duplicates_running: bool,
@@ -116,6 +118,7 @@ impl Default for Settings {
             frame: crate::frame::Frame::default(),
             frame_preset: String::new(),
             embed: Vec::new(),
+            rename: "{date}_{compteur}".into(),
             likeness: 4,
             duplicates_running: false,
             merge_marks: true,

@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex};
 /// les retrouvent si on annule.
 pub(crate) const BIN: &str = "corbeille";
 
-/// Empreinte visuelle : 256 bits de formes, puis 64 couleurs moyennes.
+/// Empreinte visuelle : 256 bits de formes, lesquels comptent, puis 64 couleurs moyennes.
 const BITS: usize = 32;
-const SIZE: usize = BITS + 192;
+const SIZE: usize = BITS * 2 + 192;
 
 #[derive(Default)]
 pub struct Dups {
@@ -92,9 +92,10 @@ fn see(p: &Pixels) -> Option<Vec<u8>> {
     let rows: Vec<[f32; K]> = (0..N).map(|y| std::array::from_fn(|k| (0..N).map(|x| gray[y * N + x] * wave[k][x]).sum())).collect();
     let mut freq = Vec::with_capacity(K * K);
     for (v, w) in wave.iter().enumerate() {
-        for u in 0..K {
-            if (u, v) != (0, 0) && freq.len() < BITS * 8 {
-                freq.push((0..N).map(|y| rows[y][u] * w[y]).sum::<f32>());
+        // La toute première est la luminosité moyenne : elle ne dit rien des formes.
+        for u in usize::from(v == 0)..K {
+            if freq.len() < BITS * 8 {
+                freq.push(rows.iter().zip(w).map(|(r, w)| r[u] * w).sum::<f32>());
             }
         }
     }
@@ -102,15 +103,21 @@ fn see(p: &Pixels) -> Option<Vec<u8>> {
     if energy < 60.0 {
         return None;
     }
-    let mut out = vec![0u8; BITS];
+    let mut out = vec![0u8; BITS * 2];
     // Le signe de chaque fréquence : positif ou négatif, il ne dépend ni de la lumière ni du contraste.
-    freq.iter().enumerate().filter(|f| *f.1 > 0.0).for_each(|(k, _)| out[k / 8] |= 1 << (k % 8));
+    // Une fréquence presque nulle change de signe au moindre bruit : elle ne compte pas.
+    for (k, f) in freq.iter().enumerate() {
+        out[k / 8] |= u8::from(*f > 0.0) << (k % 8);
+        out[BITS + k / 8] |= u8::from(f.abs() > energy * 0.08) << (k % 8);
+    }
     for by in 0..8 {
         for bx in 0..8 {
-            for c in 0..3 {
-                let sum: u32 = (0..64).map(|k| px[(by * 8 + k / 8) * N + bx * 8 + k % 8][c] as u32).sum();
-                out.push((sum / 64) as u8);
+            let mut sum = [0u32; 3];
+            for k in 0..64 {
+                let c = px[(by * 8 + k / 8) * N + bx * 8 + k % 8];
+                sum.iter_mut().zip(c).for_each(|(s, v)| *s += v as u32);
             }
+            out.extend(sum.map(|s| (s / 64) as u8));
         }
     }
     Some(out)
@@ -118,8 +125,19 @@ fn see(p: &Pixels) -> Option<Vec<u8>> {
 
 /// Écart entre deux empreintes : formes (0 à 256) et couleurs (0 à 255).
 fn gap(a: &[u8], b: &[u8]) -> (u32, f32) {
-    let shape = a[..BITS].as_chunks::<8>().0.iter().zip(b[..BITS].as_chunks::<8>().0).map(|(a, b)| (u64::from_le_bytes(*a) ^ u64::from_le_bytes(*b)).count_ones()).sum();
-    let color: u32 = a[BITS..].iter().zip(&b[BITS..]).map(|(a, b)| a.abs_diff(*b) as u32).sum();
+    let word = |x: &[u8], k: usize| x[k * 8..].first_chunk::<8>().map_or(0, |b| u64::from_le_bytes(*b));
+    let (mut wrong, mut seen) = (0, 0);
+    for k in 0..BITS / 8 {
+        let both = word(&a[BITS..], k) & word(&b[BITS..], k);
+        wrong += ((word(a, k) ^ word(b, k)) & both).count_ones();
+        seen += both.count_ones();
+    }
+    // Rapporté à 256 ; trop peu de points communs ne prouve rien.
+    let shape = if seen < 40 { 256 } else { wrong * 256 / seen };
+    if shape > limits(10).0 {
+        return (shape, 255.0);
+    }
+    let color: u32 = a[BITS * 2..].iter().zip(&b[BITS * 2..]).map(|(a, b)| a.abs_diff(*b) as u32).sum();
     (shape, color as f32 / 192.0)
 }
 
@@ -262,7 +280,7 @@ impl Inner {
                 sets.join(first, k);
             }
         }
-        let exact = |list: &[Seen], g: &[usize]| g.iter().all(|k| list[*k].photo.size == list[g[0]].photo.size && list[*k].photo.print == list[g[0]].photo.print);
+        let same: Vec<usize> = (0..list.len()).map(|k| sets.root(k)).collect();
 
         let (shape, color) = limits(likeness);
         let found: Mutex<Vec<(u32, usize, usize)>> = Mutex::default();
@@ -307,32 +325,33 @@ impl Inner {
             }
         }
 
-        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for k in 0..list.len() {
-            let r = sets.root(k);
-            groups.entry(r).or_default().push(k);
-        }
-        // Accessible, non rejetée, RAW, la plus grande, notée, puis la plus lourde et le chemin le plus
-        // court : « Photos/a.jpg » avant « Photos/copie de a.jpg ».
+        // Accessible, non rejetée, RAW, la plus grande, notée, puis pas une copie, la plus lourde et le
+        // chemin le plus court : « Photos/a.jpg » avant « Sauvegarde/copie de a.jpg ».
         let score = |s: &Seen| {
             let (p, m) = (&s.photo, &s.photo.marks);
             let marked = m.rating > 0 || m.flag == Flag::Pick || m.label.is_some() || !m.keywords.is_empty();
-            (s.online, m.flag != Flag::Reject, p.kind.is_raw(), p.shot.width as u64 * p.shot.height as u64, marked, m.rating, p.size, std::cmp::Reverse(s.path.len() + p.name.len()), std::cmp::Reverse(p.id))
+            let words = keywords::fold(&format!("{}/{}", s.path.rsplit('/').next().unwrap_or_default(), p.name));
+            let copy = ["copie", "copy", "sauvegarde", "backup", "export", "doublon", "duplicate"].iter().any(|w| words.contains(w));
+            (s.online, m.flag != Flag::Reject, p.kind.is_raw(), p.shot.width as u64 * p.shot.height as u64, marked, m.rating, (!copy, p.size), std::cmp::Reverse(s.path.len() + p.name.len()), std::cmp::Reverse(p.id))
         };
-        let mut out: Vec<DupGroup> = groups
-            .into_values()
-            .filter(|g| g.len() > 1)
-            .filter_map(|mut g| {
-                g.sort_by_key(|k| std::cmp::Reverse(score(&list[*k])));
-                let (mates, others): (Vec<usize>, Vec<usize>) = g[1..].iter().partition(|k| pair(&list[g[0]].photo, &list[**k].photo));
-                if others.is_empty() {
-                    return None;
-                }
-                let photos: Vec<usize> = std::iter::once(g[0]).chain(others).collect();
-                let id = |k: &usize| list[*k].photo.id;
-                Some(DupGroup { exact: exact(&list, &photos), extra: photos[1..].iter().map(|k| list[*k].photo.size).sum(), photos: photos.iter().map(id).collect(), pair: mates.iter().map(id).collect() })
-            })
-            .collect();
+        let gather = |roots: Vec<usize>| {
+            let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+            roots.into_iter().enumerate().for_each(|(k, r)| groups.entry(r).or_default().push(k));
+            groups.into_values().filter(|g| g.len() > 1)
+        };
+        let group = |mut g: Vec<usize>, exact: bool| {
+            g.sort_by_key(|k| std::cmp::Reverse(score(&list[*k])));
+            let (mates, others): (Vec<usize>, Vec<usize>) = g[1..].iter().partition(|k| pair(&list[g[0]].photo, &list[**k].photo));
+            if others.is_empty() {
+                return None;
+            }
+            let id = |k: &usize| list[*k].photo.id;
+            Some(DupGroup { exact, extra: others.iter().map(|k| list[*k].photo.size).sum(), photos: std::iter::once(&g[0]).chain(&others).map(id).collect(), pair: mates.iter().map(id).collect() })
+        };
+        // Des copies identiques ont leur groupe, même si un export leur ressemble aussi.
+        let near: Vec<usize> = (0..list.len()).map(|k| sets.root(k)).collect();
+        let mut out: Vec<DupGroup> = gather(same.clone()).filter_map(|g| group(g, true)).collect();
+        out.extend(gather(near).filter(|g| g.iter().any(|k| same[*k] != same[g[0]])).filter_map(|g| group(g, false)));
         out.sort_by_key(|g| (!g.exact, std::cmp::Reverse(g.extra), g.photos[0]));
         *lock(&self.dups.groups) = Arc::new(out);
         self.dups.rev.fetch_add(1, Ordering::Relaxed);
@@ -730,11 +749,28 @@ mod tests {
         let j = shelfcraft_media::encode_thumb(&wave(300, 200, 0.3), 40).unwrap();
         let b = see(&shelfcraft_media::decode_jpeg(&j, false).unwrap()).unwrap();
         let (s, c) = gap(&a, &b);
+        println!("même image : {s} {c}");
         assert!(s <= limits(2).0 && c <= limits(2).1, "{s} {c}");
         let (s, _) = gap(&a, &see(&wave(900, 600, 1.7)).unwrap());
         assert!(s > limits(10).0, "{s}");
         // Un aplat ne ressemble à rien : sinon toutes les photos noires seraient des doubles.
         assert!(see(&Pixels { w: 50, h: 50, rgba: [9, 9, 9, 255].repeat(2500) }).is_none());
+    }
+
+    /// Mesure : `cargo test --release -p shelfcraft-engine --lib cent_mille -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "mesure, à lancer en version optimisée"]
+    fn cent_mille_comparaisons() {
+        let mut x = 1u64;
+        let mut byte = || {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 56) as u8
+        };
+        let list: Vec<Vec<u8>> = (0..100_000).map(|_| (0..SIZE).map(|_| byte()).collect()).collect();
+        let t = std::time::Instant::now();
+        let hits: usize = list.iter().take(2000).map(|a| list.iter().filter(|b| gap(a, b).0 <= limits(4).0).count()).sum();
+        let one = t.elapsed().as_secs_f64() / 2000.0;
+        println!("100 000 photos : {:.1} s sur 8 fils ({hits} proches)", one * 100_000.0 / 2.0 / 8.0);
     }
 
     #[test]

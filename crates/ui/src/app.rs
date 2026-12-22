@@ -151,6 +151,8 @@ pub struct App {
     pub sort: Option<crate::sort::SortView>,
     pub sort_phase: Option<shelfcraft_engine::Phase>,
     pub frames: crate::frames::Desk,
+    /// Vue des doublons, à la place de la bibliothèque.
+    pub twins: Option<crate::lots::Twins>,
     /// Règles à simuler quand l'import en cours sera fini.
     pub after_import: Option<String>,
     /// Montrer les photos de l'import dès la première.
@@ -265,6 +267,7 @@ impl App {
             sort: None,
             sort_phase: None,
             frames: Default::default(),
+            twins: None,
             after_import: None,
             follow_import: false,
             banner: None,
@@ -281,6 +284,10 @@ impl App {
             native: s.native_menu.then(|| crate::mac::NativeMenu::new(ctx)),
         };
         app.load_layout();
+        // Une recherche de doublons interrompue par la fermeture reprend où elle en était.
+        if app.settings.duplicates_running {
+            app.search_twins(None);
+        }
         Ok(app)
     }
 
@@ -476,6 +483,23 @@ impl App {
             Cmd::MoveTo => {
                 self.set_full(ctx, false);
                 self.move_to(None);
+            }
+            Cmd::RenameFiles => {
+                self.set_full(ctx, false);
+                self.rename_files();
+            }
+            Cmd::RotateFiles => {
+                self.set_full(ctx, false);
+                self.open_rewrite(shelfcraft_engine::What::Rotate(shelfcraft_engine::Turn::Right));
+            }
+            Cmd::EmbedNotes => {
+                self.set_full(ctx, false);
+                let kinds = self.settings.embed.clone();
+                self.open_rewrite(shelfcraft_engine::What::Embed(kinds));
+            }
+            Cmd::Duplicates => {
+                self.set_full(ctx, false);
+                self.open_twins();
             }
             Cmd::Frames => {
                 self.set_full(ctx, false);
@@ -964,6 +988,7 @@ impl eframe::App for App {
         self.watch_imports(&ctx);
         self.watch_sorts();
         self.watch_frames();
+        self.watch_twins();
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
         if self.tab.pressed.swap(false, Relaxed) && !self.full {
@@ -980,6 +1005,8 @@ impl eframe::App for App {
             self.import_screen(ui);
         } else if self.sort.is_some() {
             self.sort_screen(ui);
+        } else if self.twins.is_some() {
+            self.twins_screen(ui);
         } else {
             self.top_bar(ui);
             self.show_banner(ui);
@@ -1018,7 +1045,7 @@ impl App {
 
     /// Une fenêtre remplace la bibliothèque : ses raccourcis dorment.
     fn covered(&self) -> bool {
-        self.import.is_some() || self.sort.is_some()
+        self.import.is_some() || self.sort.is_some() || self.twins.is_some()
     }
 
     fn window_title(&self) -> String {

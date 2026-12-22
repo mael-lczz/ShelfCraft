@@ -549,7 +549,7 @@ pub(crate) fn simulate(i: &Inner, ask: &SortAsk) -> Result<Sim, String> {
 /// Renommage : un nom que laisse une photo peut servir à une autre.
 fn rename_lines(groups: &[Group], volumes: &[Volume], clash: Clash, sim: &mut Sim) {
     sim.kind = OpKind::Rename;
-    let title: Arc<str> = tr("Renommage").into();
+    let title: Arc<str> = "".into();
     let act = Arc::new(Act::Move(rules::Place::default()));
     let mut folders: BTreeMap<FolderId, Vec<usize>> = BTreeMap::new();
     for (k, g) in groups.iter().enumerate() {

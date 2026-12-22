@@ -51,7 +51,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "list_rule_sets", "save_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "make_frames", "frames_status", "undo"], "aucun outil ne supprime une photo");
+    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "list_rule_sets", "save_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "simulate_rename", "rotate_files", "find_duplicates", "resolve_duplicates", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "make_frames", "frames_status", "undo"], "liste relue à la main : tout ce qui touche aux fichiers demande un accord");
 
     let lib = &call(&mut s, "get_library", json!({})).unwrap()[0];
     assert_eq!(lib["photos"], 4);
@@ -62,6 +62,35 @@ fn par_le_canal_de_l_app() {
     let all = &call(&mut s, "search_photos", json!({"sort": "name", "limit": 3})).unwrap()[0];
     assert_eq!((all["total"].as_u64(), all["next_offset"].as_u64()), (Some(4), Some(3)));
     let ids: Vec<Value> = all["photos"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+
+    // Travail de masse : simuler, chercher, proposer ; rien ne bouge sans accord.
+    let sim = &call(&mut s, "simulate_rename", json!({"photo_ids": ids, "template": "Mer-{counter:2}", "first": 5})).unwrap()[0];
+    assert_eq!((sim["lines"][0]["to"].as_str(), sim["nothing_moved_yet"].as_bool()), (Some("Mer-05.jpg"), Some(true)));
+    assert!(call(&mut s, "simulate_rename", json!({"photo_ids": ids, "template": "{truc}"})).is_err());
+    assert!(call(&mut s, "rotate_files", json!({"photo_ids": ids, "turn": "right"})).is_err(), "personne pour accepter");
+    engine.can_confirm(true);
+    assert_eq!(call(&mut s, "rotate_files", json!({"photo_ids": ids, "turn": "right"})).unwrap()[0]["status"], "waiting_for_user");
+    engine.refuse_sort();
+    call(&mut s, "find_duplicates", json!({"start": true})).unwrap();
+    let t = Instant::now();
+    let found = loop {
+        let r = call(&mut s, "find_duplicates", json!({})).unwrap().remove(0);
+        if r["status"] == "done" {
+            break r;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "{r}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(found["total_groups"], 0, "{found}");
+    let pair = json!([{"keep": ids[0], "remove": [ids[1]]}]);
+    assert!(call(&mut s, "resolve_duplicates", json!({"groups": [{"keep": ids[0], "remove": [ids[0]]}], "action": "trash"})).is_err());
+    assert_eq!(call(&mut s, "resolve_duplicates", json!({"groups": pair, "action": "trash"})).unwrap()[0]["status"], "waiting_for_user");
+    engine.refuse_sort();
+    engine.requests();
+    engine.can_confirm(false);
+    assert_eq!(call(&mut s, "resolve_duplicates", json!({"groups": pair, "action": "reject"})).unwrap()[0]["rejected"], 1);
+    call(&mut s, "undo", json!({})).unwrap();
+    assert_eq!(state(), before, "aucun fichier n'a changé");
 
     // Cadres : voir, régler, proposer ; rien ne s'écrit sans accord.
     let presets = &call(&mut s, "list_frame_presets", json!({})).unwrap()[0];

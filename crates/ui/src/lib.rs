@@ -13,6 +13,7 @@ mod grid;
 mod icons;
 mod import;
 mod keys;
+mod lots;
 mod loupe;
 #[cfg(target_os = "macos")]
 mod mac;

@@ -182,11 +182,11 @@ impl App {
 
     fn progress(&mut self, ui: &mut Ui) {
         if let Some(s) = self.engine.sort_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {
-            if self.icon_button(ui, "x", 11.0, false, tr("Arrêter le rangement")).clicked() {
+            if self.icon_button(ui, "x", 11.0, false, tr("Arrêter après la photo en cours")).clicked() {
                 self.engine.cancel_sort();
             }
             crate::import::progress_bar(ui, s.done as f32 / s.total.max(1) as f32, tr("Rangement"));
-            faint(ui, &if s.undo { tf!("Annulation : {n} sur {total}", n = s.done, total = s.total) } else { tf!("Rangement : {n} sur {total}", n = s.done, total = s.total) });
+            faint(ui, &if s.undo { tf!("Annulation : {n} sur {total}", n = s.done, total = s.total) } else if s.kind != shelfcraft_core::OpKind::Sort { format!("{} : {}", s.name, tf!("{n} sur {total}", n = s.done, total = s.total)) } else { tf!("Rangement : {n} sur {total}", n = s.done, total = s.total) });
             return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(s) = self.engine.frame_state().filter(|s| s.phase == shelfcraft_engine::Phase::Running) {

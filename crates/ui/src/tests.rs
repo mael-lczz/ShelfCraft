@@ -1353,3 +1353,223 @@ fn captures_cadres() {
     }
     i18n::set_ui(Lang::FR);
 }
+
+// --- Travail de masse ----------------------------------------------------------------------------------
+
+/// Attend un plan, une recherche ou la fin d'une opération.
+fn worked(h: &mut H) {
+    let t = Instant::now();
+    loop {
+        settle(h);
+        let e = &h.state().engine;
+        if !e.sorting() && e.duplicates_state().phase != Some(shelfcraft_engine::Phase::Running) && h.query_by_label("Lecture des photos…").is_none() && h.query_by_label("Simulation…").is_none() {
+            return;
+        }
+        assert!(t.elapsed() < Duration::from_secs(40), "trop long");
+    }
+}
+fn names(h: &H) -> Vec<String> {
+    let mut v: Vec<String> = h.state().engine.library().visible().map(|p| p.name.clone()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn renommer_a_la_souris() {
+    let mut h = harness("renommer", 5);
+    let before = tree(&h);
+    let old = names(&h);
+    h.state_mut().selected = h.state().photos.iter().copied().take(3).collect();
+    key(&mut h, Key::F2);
+    worked(&mut h);
+    h.state_mut().sort.as_mut().unwrap().names.as_mut().unwrap().set("Mer-{compteur:2}");
+    worked(&mut h);
+    assert_eq!(tree(&h), before);
+    press(&mut h, "Appliquer (3 fichiers)");
+    press(&mut h, "Appliquer (3 fichiers)");
+    worked(&mut h);
+    assert!(h.state().sort.is_none());
+    let new = names(&h);
+    assert_eq!((new.len(), new.iter().filter(|n| n.starts_with("Mer-0")).count()), (5, 3), "{new:?}");
+    // Le modèle est retenu pour la fois suivante, sans changer celui de l'import.
+    assert_eq!((Settings::load().rename.as_str(), Settings::load().import.rename.as_str()), ("Mer-{compteur:2}", "{date}_{compteur}"));
+    run(&mut h, Cmd::Undo);
+    h.get_by_label("3 fichiers reprendront leur ancien nom, XMP compris.");
+    press(&mut h, "Annuler l'opération");
+    worked(&mut h);
+    assert_eq!((names(&h), tree(&h)), (old, before));
+}
+
+#[test]
+fn pivoter_et_noter_dans_les_fichiers() {
+    let mut h = harness("pivoter", 3);
+    let before = tree(&h);
+    let all = h.state().photos.clone();
+    h.state_mut().selected = all.iter().copied().collect();
+    run(&mut h, Cmd::RotateFiles);
+    worked(&mut h);
+    h.get_by_label("3 fichiers seront modifiés : seule leur balise d'orientation change.");
+    assert_eq!(tree(&h), before, "rien avant la confirmation");
+    key(&mut h, Key::Escape);
+    assert!(h.state().dialogs.is_empty() && tree(&h) == before);
+    run(&mut h, Cmd::RotateFiles);
+    worked(&mut h);
+    press(&mut h, "Modifier 3 fichiers");
+    worked(&mut h);
+    let changed = |h: &H| tree(h).iter().zip(&before).filter(|(a, b)| a.1 != b.1).count();
+    assert_eq!(changed(&h), 3);
+    assert!(all.iter().all(|i| h.state().engine.library().get(*i).unwrap().orientation().get() == 6));
+    run(&mut h, Cmd::Operations);
+    press(&mut h, "Annuler « Pivoter à droite »");
+    press(&mut h, "Annuler l'opération");
+    worked(&mut h);
+    key(&mut h, Key::Escape);
+    assert_eq!(tree(&h), before);
+
+    // Notes dans les photos : rien tant que le type n'est pas coché.
+    h.state().engine.mark(&all[..2], &shelfcraft_engine::Change::Rating(5), false);
+    settle(&mut h);
+    run(&mut h, Cmd::EmbedNotes);
+    worked(&mut h);
+    assert!(h.query_by_label("Il n'y a rien à changer.").is_some());
+    h.get_all_by_role(egui::accesskit::Role::CheckBox).find(|n| n.accesskit_node().label().as_deref() == Some("JPEG")).unwrap().click();
+    h.run_steps(3);
+    worked(&mut h);
+    press(&mut h, "Modifier 2 fichiers");
+    worked(&mut h);
+    assert_eq!((changed(&h), Settings::load().embed), (2, vec![Kind::Jpeg]));
+    run(&mut h, Cmd::Undo);
+    press(&mut h, "Annuler l'opération");
+    worked(&mut h);
+    h.state().engine.save_metadata_now();
+    assert_eq!(tree(&h), before);
+}
+
+#[test]
+fn doublons_cote_a_cote() {
+    let mut h = harness("jumeaux", 4);
+    let dir = h.dir.join("Photos");
+    std::fs::create_dir_all(dir.join("copies")).unwrap();
+    std::fs::copy(dir.join("IMG_002.jpg"), dir.join("copies/double.jpg")).unwrap();
+    std::fs::copy(dir.join("IMG_002.jpg"), dir.join("copies/triple.jpg")).unwrap();
+    h.state().engine.rescan();
+    until(&mut h, "copies", |a| a.engine.library().visible().count() == 6);
+    settle(&mut h);
+    let before = tree(&h);
+    run(&mut h, Cmd::Duplicates);
+    worked(&mut h);
+    h.state_mut().twins.as_mut().unwrap().exact = true;
+    h.run_steps(3);
+    shot(&mut h, "v6-doublons-test");
+    assert_eq!(h.state().twins_job().count(), 2);
+    // Garder aussi « double », puis changer d'avis ; la dernière ne se retire pas.
+    h.get_by_label("double.jpg : À la Corbeille").click();
+    h.run_steps(3);
+    assert_eq!(h.state().twins_job().count(), 1);
+    h.get_by_label("IMG_002.jpg : Gardée").click();
+    h.run_steps(3);
+    h.get_by_label("double.jpg : Gardée").click();
+    h.run_steps(3);
+    let job = h.state().twins_job();
+    assert_eq!((job.count(), h.state().engine.library().get(job.groups[0].keep).unwrap().name.clone()), (2, "double.jpg".to_string()));
+    press(&mut h, "Mettre 2 photos à la Corbeille…");
+    assert_eq!(tree(&h), before, "une confirmation d'abord");
+    shot(&mut h, "v6-doublons-confirmer");
+    press(&mut h, "Annuler");
+    // Seulement marquer.
+    press(&mut h, "Seulement marquer « rejetée »");
+    settle(&mut h);
+    assert_eq!((tree(&h), h.state().engine.library().visible().filter(|p| p.marks.flag == Flag::Reject).count()), (before.clone(), 2));
+    assert!(h.state().engine.undo().is_some());
+    key(&mut h, Key::Escape);
+    assert!(h.state().twins.is_none());
+    assert!(!Settings::load().duplicates_running, "recherche finie : rien à reprendre");
+}
+
+#[test]
+fn accord_des_agents_pour_les_fichiers() {
+    use shelfcraft_engine::{Phase, RewriteAsk, TrashGroup, TrashJob, Turn, What};
+    let mut h = harness("accord", 2);
+    let before = tree(&h);
+    let e = h.state().engine.clone();
+    let ids = h.state().photos.clone();
+    e.ask_rewrite(Arc::new(e.plan_rewrite(&RewriteAsk { photos: ids.clone(), what: What::Rotate(Turn::Left) }))).unwrap();
+    h.run_steps(4);
+    key(&mut h, Key::Enter);
+    assert_eq!((h.state().dialogs.len(), tree(&h)), (1, before.clone()), "Entrée ne suffit pas");
+    press(&mut h, "Refuser");
+    assert_eq!(e.sort_state().unwrap().phase, Phase::Refused);
+    e.ask_trash(TrashJob { groups: vec![TrashGroup { exact: true, keep: ids[0], remove: vec![ids[1]] }], merge: true }).unwrap();
+    h.run_steps(4);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialogs.len(), 1);
+    // Accepté, mais ces deux photos ne sont pas identiques : rien n'est jeté.
+    press(&mut h, "Mettre 1 photo à la Corbeille");
+    worked(&mut h);
+    assert_eq!((tree(&h), e.sort_state().unwrap().errors.len()), (before, 1));
+}
+
+#[test]
+fn captures_masse() {
+    let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
+    let mut h = harness("captures6", 0);
+    let photos = borrowed(&h, &photos);
+    // Des copies et des exports, comme dans une vraie bibliothèque.
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&photos).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "JPG")).collect();
+    files.sort();
+    for d in ["Exports web", "Sauvegarde"] {
+        std::fs::create_dir_all(photos.join(d)).unwrap();
+    }
+    for f in &files {
+        let i = image::open(f).unwrap();
+        i.resize(1400, 1400, image::imageops::FilterType::Triangle).save(photos.join("Exports web").join(f.file_stem().unwrap()).with_extension("web.jpg")).unwrap();
+    }
+    std::fs::copy(&files[0], photos.join("Sauvegarde/copie.jpg")).unwrap();
+    std::fs::copy(&files[1], photos.join("Sauvegarde").join(files[1].file_name().unwrap())).unwrap();
+    h.state_mut().add_folders(std::slice::from_ref(&photos));
+    settle(&mut h);
+    let all = h.state().photos.clone();
+    h.state().engine.mark(&all[..2], &shelfcraft_engine::Change::Rating(4), false);
+    settle(&mut h);
+    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        h.state_mut().settings.theme = theme;
+        let ctx = h.ctx.clone();
+        crate::theme::choose(&ctx, theme);
+        h.state_mut().selected = all.iter().copied().collect();
+        run(&mut h, Cmd::RenameFiles);
+        for _ in 0..4 {
+            settle(&mut h);
+        }
+        shot(&mut h, &format!("v6-renommer{tag}"));
+        key(&mut h, Key::Escape);
+        run(&mut h, Cmd::RotateFiles);
+        for _ in 0..3 {
+            settle(&mut h);
+        }
+        shot(&mut h, &format!("v6-pivoter{tag}"));
+        key(&mut h, Key::Escape);
+        h.state_mut().settings.embed = vec![Kind::Jpeg];
+        run(&mut h, Cmd::EmbedNotes);
+        for _ in 0..3 {
+            settle(&mut h);
+        }
+        shot(&mut h, &format!("v6-noter{tag}"));
+        key(&mut h, Key::Escape);
+        run(&mut h, Cmd::Duplicates);
+        worked(&mut h);
+        settle(&mut h);
+        h.state_mut().twins.as_mut().unwrap().exact = true;
+        settle(&mut h);
+        shot(&mut h, &format!("v6-identiques{tag}"));
+        h.state_mut().twins.as_mut().unwrap().exact = false;
+        settle(&mut h);
+        shot(&mut h, &format!("v6-ressemblantes{tag}"));
+        key(&mut h, Key::Escape);
+        h.state_mut().open_settings(Page::Metadata);
+        h.run_steps(4);
+        shot(&mut h, &format!("v6-pref{tag}"));
+        key(&mut h, Key::Escape);
+    }
+    i18n::set_ui(Lang::FR);
+}

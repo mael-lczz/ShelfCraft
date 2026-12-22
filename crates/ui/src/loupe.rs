@@ -275,7 +275,7 @@ impl App {
         let (title, text) = if none && busy {
             (tr("Recherche de photos…"), tr("Elles apparaissent ici au fur et à mesure."))
         } else if none {
-            (tr("Ta bibliothèque est vide"), tr("Ajoute un dossier de photos. Elles restent où elles sont : ShelfCraft ne les modifie, ne les déplace et ne les supprime jamais."))
+            (tr("Ta bibliothèque est vide"), tr("Ajoute un dossier de photos. Elles restent où elles sont, et ShelfCraft n'y change rien sans te le demander."))
         } else {
             (tr("Aucune photo ici"), if matches!(self.scope, Scope::Collection(_)) && self.filter.is_empty() { tr("Cette collection est vide. Glisse des photos sur son nom, ou choisis-la dans leur menu.") } else { tr("Aucune photo ne correspond à ce dossier et à ces filtres.") })
         };

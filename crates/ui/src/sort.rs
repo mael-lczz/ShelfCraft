@@ -28,6 +28,8 @@ pub struct SortView {
     dirty: bool,
     /// Vers un dossier choisi, sans règle.
     folder: Option<PathBuf>,
+    /// De nouveaux noms, sans changer de dossier.
+    pub names: Option<crate::lots::Names>,
     later: Later,
     pub tab: Tab,
     /// Lignes de l'onglet, pour cette simulation.
@@ -73,6 +75,7 @@ pub struct UndoAsk {
     name: String,
     moved: usize,
     copied: usize,
+    kind: OpKind,
     pub agent: bool,
 }
 
@@ -154,7 +157,7 @@ impl App {
         let old = set.as_ref().map(|s| s.name.clone());
         let set = set.map(localized).unwrap_or_else(|| self.fresh_set(&choices[0].1));
         let open = (set.rules.len() == 1).then_some(0);
-        self.sort = Some(SortView { choices, choice: 0, set, old, dirty: false, folder: None, later: Later::default(), tab: Tab::Go, rows: Default::default(), open });
+        self.sort = Some(SortView { choices, choice: 0, set, old, dirty: false, folder: None, names: None, later: Later::default(), tab: Tab::Go, rows: Default::default(), open });
         for e in self.engine.broken_rules() {
             self.error(tr("Un fichier de règles est illisible"), tf!("Il est laissé tel quel.\n\n{e}", e = e));
         }
@@ -167,7 +170,17 @@ impl App {
             return self.toast(tr("Choisis d'abord des photos."));
         }
         let Some(dir) = dir.or_else(|| rfd::FileDialog::new().set_title(tr("Déplacer les photos vers…")).pick_folder()) else { return };
-        self.sort = Some(SortView { choices: vec![(tr("Sélection").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: Some(dir), later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
+        self.sort = Some(SortView { choices: vec![(tr("Sélection").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: Some(dir), names: None, later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
+    }
+
+    /// Renommer la sélection, avec la même simulation et le même journal.
+    pub fn rename_files(&mut self) {
+        let ids = self.targets();
+        if ids.is_empty() {
+            return self.toast(tr("Choisis d'abord des photos."));
+        }
+        let names = crate::lots::Names::new(&self.settings);
+        self.sort = Some(SortView { choices: vec![(tr("Sélection").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: None, names: Some(names), later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
     }
 
     /// Un premier jeu : tout ranger par année et par mois, là où sont déjà les photos.
@@ -193,6 +206,10 @@ impl App {
 
     /// Les règles s'enregistrent toutes seules.
     fn keep_set(&mut self, v: &mut SortView) {
+        if let Some(n) = &v.names {
+            n.keep(&mut self.settings);
+            return self.keep_settings();
+        }
         if v.folder.is_some() {
             return;
         }
@@ -251,6 +268,9 @@ impl App {
         }
         self.sort_phase = Some(s.phase);
         self.stale = true;
+        if s.kind != OpKind::Sort {
+            return self.lot_done(&s);
+        }
         let n = if s.undo { tn!(s.done, "{n} photo est revenue à sa place", "{n} photos sont revenues à leur place") } else { tn!(s.done, "{n} photo rangée", "{n} photos rangées") };
         if s.errors.is_empty() && s.message.is_none() {
             return self.toast(match (s.undo, s.phase) {
@@ -282,11 +302,12 @@ impl App {
         let Some(mut v) = self.sort.take() else { return };
         let ids = v.choices.get(v.choice).map(|c| c.1.as_slice()).unwrap_or_default();
         let mut h = std::hash::DefaultHasher::new();
-        (format!("{:?}{:?}", v.set, v.folder), v.choice, self.engine.library().rev).hash(&mut h);
+        (format!("{:?}{:?}{:?}", v.set, v.folder, v.names), v.choice, self.engine.library().rev).hash(&mut h);
         let ask = || SortAsk {
-            name: v.folder.as_ref().map_or_else(|| v.set.name.clone(), |d| tf!("Vers « {dossier} »", dossier = file_name(d))),
+            name: if v.names.is_some() { tr("Renommage").into() } else { v.folder.as_ref().map_or_else(|| v.set.name.clone(), |d| tf!("Vers « {dossier} »", dossier = file_name(d))) },
             photos: ids.to_vec(),
             how: match &v.folder {
+                _ if v.names.is_some() => SortHow::Rename(v.names.as_ref().map(crate::lots::Names::ask).unwrap_or_default(), v.set.clash),
                 Some(d) => SortHow::Folders(vec![(ids.to_vec(), d.clone())], v.set.clash),
                 None => SortHow::Rules(v.set.clone()),
             },
@@ -303,7 +324,7 @@ impl App {
         Panel::left("sort-rules").default_size(440.0).size_range(360.0..=620.0).frame(Frame::new().fill(theme::panel()).inner_margin(Margin::symmetric(12, 6))).show(ui, |ui| {
             ScrollArea::vertical().id_salt("sort-rules").auto_shrink([false, false]).show(ui, |ui| {
                 let before = v.set.clone();
-                if v.folder.is_some() { self.folder_side(ui, &mut v) } else { self.rules_side(ui, &mut v, sim.as_ref().and_then(|s| s.as_ref().ok())) }
+                if v.names.is_some() { self.names_side(ui, &mut v) } else if v.folder.is_some() { self.folder_side(ui, &mut v) } else { self.rules_side(ui, &mut v, sim.as_ref().and_then(|s| s.as_ref().ok())) }
                 v.dirty |= before != v.set;
             });
         });
@@ -332,7 +353,7 @@ impl App {
         Panel::top("sort-bar").exact_size(44.0).frame(Frame::new().fill(theme::background()).inner_margin(Margin::symmetric(12, 0))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 self.icon(ui, "sh-sort", 17.0, theme::accent());
-                ui.label(RichText::new(tr("Ranger##photos")).font(theme::semibold(14.0)));
+                ui.label(RichText::new(if v.names.is_some() { tr("Renommer##photos") } else { tr("Ranger##photos") }).font(theme::semibold(14.0)));
                 let text = |c: &Choice| format!("{} ({})", c.0, c.1.len());
                 let r = ComboBox::from_id_salt("sort-what").width(230.0).selected_text(v.choices.get(v.choice).map(text).unwrap_or_default()).show_ui(ui, |ui| {
                     for (k, c) in v.choices.iter().enumerate() {
@@ -340,7 +361,7 @@ impl App {
                     }
                 });
                 label(r.response, egui::Role::ComboBox, tr("Photos à ranger"));
-                if v.folder.is_none() {
+                if v.folder.is_none() && v.names.is_none() {
                     ui.add_space(10.0);
                     ui.label(tr("avec"));
                     let sets = self.engine.rule_sets();
@@ -455,6 +476,16 @@ impl App {
         });
     }
 
+    fn names_side(&mut self, ui: &mut Ui, v: &mut SortView) {
+        if let Some(n) = &mut v.names {
+            n.side(ui);
+        }
+        divider(ui);
+        clash_choice(ui, &mut v.set.clash, tr("Garder l'ancien nom"));
+        divider(ui);
+        faint(ui, tr("Un RAW, son JPEG et leurs XMP prennent le même nom. Le compteur suit l'ordre affiché dans la grille."));
+    }
+
     fn folder_side(&mut self, ui: &mut Ui, v: &mut SortView) {
         section(ui, tr("Déplacer vers"));
         if let Some(d) = v.folder.clone() {
@@ -468,7 +499,7 @@ impl App {
             v.folder = Some(d);
         }
         divider(ui);
-        clash_choice(ui, &mut v.set.clash);
+        clash_choice(ui, &mut v.set.clash, tr("Laisser la photo où elle est"));
         divider(ui);
         faint(ui, tr("Un RAW, son JPEG et leurs XMP bougent toujours ensemble."));
     }
@@ -510,7 +541,7 @@ impl App {
             v.open = Some(v.set.rules.len() - 1);
         }
         divider(ui);
-        clash_choice(ui, &mut v.set.clash);
+        clash_choice(ui, &mut v.set.clash, tr("Laisser la photo où elle est"));
         divider(ui);
         faint(ui, tr("Un RAW, son JPEG et leurs XMP bougent toujours ensemble, d'après le RAW. Les règles s'enregistrent toutes seules."));
     }
@@ -761,7 +792,8 @@ impl App {
         Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 for t in Tab::ALL.into_iter().filter(|t| counts[*t as usize] > 0) {
-                    let text = RichText::new(format!("{}  {}", t.name(), counts[t as usize])).size(12.5);
+                    let name = if v.names.is_some() && t == Tab::Go { tr("À renommer") } else { t.name() };
+                    let text = RichText::new(format!("{name}  {}", counts[t as usize])).size(12.5);
                     if ui.selectable_label(v.tab == t, text).clicked() {
                         v.tab = t;
                     }
@@ -776,7 +808,7 @@ impl App {
         // Vignette et chemin de départ, arrivée, règle.
         let cols = [0.0, width * 0.42, width * 0.82, width].map(|x| x + ui.max_rect().min.x);
         let head = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover()).0;
-        let last = if matches!(v.tab, Tab::Go | Tab::Here) { tr("Règle") } else { tr("Raison") };
+        let last = if !matches!(v.tab, Tab::Go | Tab::Here) { tr("Raison") } else if v.names.is_some() { "" } else { tr("Règle") };
         let split = if last == tr("Raison") { [cols[0], cols[1], width * 0.62 + cols[0], cols[3]] } else { cols };
         for (k, t) in [tr("Maintenant"), tr("Après"), last].into_iter().enumerate() {
             text_in(ui, Rect::from_min_max(pos2(split[k] + 12.0, head.min.y), pos2(split[k + 1] - 6.0, head.max.y)), t, 11.5, theme::faint(), Align2::LEFT_CENTER);
@@ -880,20 +912,30 @@ impl App {
             let disk = self.engine.library().volumes.get(v).map(|v| v.0.clone()).unwrap_or_default();
             faint(ui, &tf!("« {dossier} » rejoindra la bibliothèque.", dossier = format!("{disk}/{p}")));
         }
-        faint(ui, tr("Tout est noté dans le journal des rangements, et ⌘Z annule."));
+        faint(ui, tr("Tout est noté dans le journal des opérations, et ⌘Z annule."));
         apply_label(&t)
     }
 
     /// Demande avant de remettre les fichiers à leur place.
     pub fn ask_undo_sort(&mut self, id: i64, agent: bool) {
-        let name = self.engine.library().operations.get(&id).map(|o| o.name.clone()).unwrap_or_default();
+        let (name, kind) = self.engine.library().operations.get(&id).map(|o| (o.name.clone(), o.extra.kind)).unwrap_or_default();
+        if kind.rewrites() {
+            match self.engine.operation_rewrites(id) {
+                Ok(list) => self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: list.iter().filter(|r| r.done).count(), copied: 0, kind, agent })),
+                Err(e) => {
+                    self.error(tr("Journal des opérations"), e);
+                    self.engine.refuse_sort();
+                }
+            }
+            return;
+        }
         match self.engine.operation_files(id) {
             Ok(files) => {
                 let n = |copy: bool| files.iter().filter(|f| f.done && f.copy == copy).count();
-                self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: n(false), copied: n(true), agent }));
+                self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: n(false), copied: n(true), kind, agent }));
             }
             Err(e) => {
-                self.error(tr("Journal des rangements"), e);
+                self.error(tr("Journal des opérations"), e);
                 self.engine.refuse_sort();
             }
         }
@@ -901,19 +943,27 @@ impl App {
 
     /// `true` : fermer.
     pub fn undo_sort_body(&mut self, ui: &mut Ui, u: &UndoAsk, enter: bool, esc: bool) -> bool {
-        ui.heading(if u.agent { tr("Un agent IA demande ton accord") } else { tr("Annuler ce rangement ?") });
+        ui.heading(if u.agent { tr("Un agent IA demande ton accord") } else { if u.kind == OpKind::Sort { tr("Annuler ce rangement ?") } else { tr("Annuler cette opération ?") } });
         ui.label(tf!("« {nom} »", nom = u.name));
-        if u.moved > 0 {
+        if u.moved > 0 && u.kind != OpKind::Sort {
+            ui.label(match u.kind {
+                OpKind::Rename => tn!(u.moved, "{n} fichier reprendra son ancien nom, XMP compris.", "{n} fichiers reprendront leur ancien nom, XMP compris."),
+                OpKind::Trash => tn!(u.moved, "{n} fichier sortira de la Corbeille et reprendra sa place.", "{n} fichiers sortiront de la Corbeille et reprendront leur place."),
+                _ => tn!(u.moved, "{n} fichier redeviendra exactement comme avant.", "{n} fichiers redeviendront exactement comme avant."),
+            });
+        } else if u.moved > 0 {
             ui.label(tn!(u.moved, "{n} fichier reviendra à sa place, XMP compris.", "{n} fichiers reviendront à leur place, XMP compris."));
         }
         if u.copied > 0 {
             ui.label(tn!(u.copied, "{n} copie ira à la Corbeille.", "{n} copies iront à la Corbeille."));
         }
-        faint(ui, tr("Les mots-clés, couleurs et collections ajoutés sont retirés. Les notes posées depuis restent."));
+        if u.kind == OpKind::Sort || u.kind == OpKind::Trash {
+            faint(ui, tr("Les mots-clés, couleurs et collections ajoutés sont retirés. Les notes posées depuis restent."));
+        }
         ui.add_space(14.0);
         let mut done = None;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let l = if u.moved + u.copied > 0 { tn!(u.moved + u.copied, "Annuler le rangement ({n} fichier)", "Annuler le rangement ({n} fichiers)") } else { tr("Annuler le rangement").to_string() };
+            let l = if u.kind != OpKind::Sort { tr("Annuler l'opération").to_string() } else if u.moved + u.copied > 0 { tn!(u.moved + u.copied, "Annuler le rangement ({n} fichier)", "Annuler le rangement ({n} fichiers)") } else { tr("Annuler le rangement").to_string() };
             // Entrée ne suffit pas pour un agent : l'utilisateur est peut-être en train de trier.
             if primary(ui, &l) || enter && !u.agent {
                 done = Some(true);
@@ -935,11 +985,11 @@ impl App {
     }
 
     pub fn journal_body(&mut self, ui: &mut Ui, j: &mut Journal) {
-        ui.heading(tr("Journal des rangements"));
+        ui.heading(tr("Journal des opérations"));
         ui.add_space(6.0);
         let list = self.engine.operations();
         if list.is_empty() {
-            faint(ui, tr("Aucun rangement pour l'instant."));
+            faint(ui, tr("Aucune opération pour l'instant."));
         }
         let busy = self.engine.sorting();
         ScrollArea::vertical().id_salt("journal").max_height(270.0).auto_shrink([false, true]).show_rows(ui, 46.0, list.len(), |ui, range| {
@@ -978,14 +1028,14 @@ impl App {
                     }
                 }
                 if resp.clicked() {
-                    j.open = if on { None } else { Some((o.id, self.engine.operation_files(o.id).unwrap_or_default())) };
+                    j.open = if on { None } else { Some((o.id, self.journal_files(o))) };
                 }
             }
         });
         if let Some((_, files)) = &j.open {
             divider(ui);
             let lib = self.engine.library();
-            let full = |p: &(String, String)| format!("{}/{}", lib.volumes.get(&p.0).map_or("?", |v| v.0.as_str()), p.1);
+            let full = |p: &(String, String)| if p.1.is_empty() || !lib.volumes.contains_key(&p.0) { p.1.clone() } else { format!("{}/{}", lib.volumes.get(&p.0).map_or("?", |v| v.0.as_str()), p.1) };
             ScrollArea::vertical().id_salt("journal-files").max_height(160.0).auto_shrink([false, true]).show_rows(ui, 18.0, files.len(), |ui, range| {
                 for f in &files[range] {
                     let r = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover()).0;
@@ -997,9 +1047,24 @@ impl App {
                 }
             });
             if files.is_empty() {
-                faint(ui, tr("Aucun fichier déplacé ni copié."));
+                faint(ui, tr("Aucun fichier touché : seules les notes ont changé."));
             }
         }
+    }
+}
+
+impl App {
+    /// Fichiers d'une opération, pour le journal. Une photo réécrite reste où elle est.
+    fn journal_files(&self, o: &Operation) -> Vec<OpFile> {
+        if !o.extra.kind.rewrites() {
+            let mut v = self.engine.operation_files(o.id).unwrap_or_default();
+            if o.extra.kind == OpKind::Trash {
+                v.iter_mut().for_each(|f| f.to = (String::new(), tr("Corbeille").into()));
+            }
+            return v;
+        }
+        let what = if o.extra.kind == OpKind::Rotate { tr("orientation changée") } else { tr("notes écrites") };
+        self.engine.operation_rewrites(o.id).unwrap_or_default().into_iter().map(|r| OpFile { from: r.at, to: (String::new(), what.into()), done: r.done, ..Default::default() }).collect()
     }
 }
 
@@ -1019,9 +1084,9 @@ fn sentence(c: &Condition) -> String {
     format!("{} {} {value}{end}", c.field.name(), c.is.name(c.field))
 }
 
-fn clash_choice(ui: &mut Ui, c: &mut Clash) {
+fn clash_choice(ui: &mut Ui, c: &mut Clash, stay: &str) {
     section(ui, tr("Si un nom est déjà pris"));
-    for (k, l) in [(Clash::Number, tr("Ajouter un numéro : photo-1, photo-2…")), (Clash::Stop, tr("Laisser la photo où elle est"))] {
+    for (k, l) in [(Clash::Number, tr("Ajouter un numéro : photo-1, photo-2…")), (Clash::Stop, stay)] {
         ui.radio_value(c, k, l);
     }
     faint(ui, tr("Aucun fichier n'est jamais remplacé."));

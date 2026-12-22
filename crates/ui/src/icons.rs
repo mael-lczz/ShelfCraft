@@ -63,6 +63,7 @@ const ICONS: &[(&str, &str)] = &[
     ("sh-sort-up", include_str!("../../../assets/icons/sh-sort-up.svg")),
     ("sh-star-fill", include_str!("../../../assets/icons/sh-star-fill.svg")),
     ("sh-strip", include_str!("../../../assets/icons/sh-strip.svg")),
+    ("sh-twins", include_str!("../../../assets/icons/sh-twins.svg")),
     ("sh-tag", include_str!("../../../assets/icons/sh-tag.svg")),
     ("star", include_str!("../../../assets/icons/star.svg")),
     ("trash-2", include_str!("../../../assets/icons/trash-2.svg")),

@@ -34,6 +34,10 @@ pub enum Dialog {
     FramePreset(crate::frames::Naming),
     /// Logos et noms des appareils.
     Logos,
+    /// Écrire dans des photos.
+    Rewrite(Box<crate::lots::RewriteView>),
+    /// Ces doublons vont aller à la Corbeille.
+    Trash(Box<shelfcraft_engine::TrashJob>),
     /// Un agent demande une action qui a besoin d'un accord.
     AgentAsk(Request),
 }
@@ -50,7 +54,7 @@ impl App {
         let width = match &d {
             Dialog::Settings(_) => max.min(760.0),
             Dialog::Collection(c) if matches!(c.content, shelfcraft_core::Content::Smart(_)) => max.min(640.0),
-            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_)) => max.min(620.0),
+            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_)) | Dialog::Rewrite(_) | Dialog::Trash(_) => max.min(620.0),
             _ => max.min(430.0),
         };
         let mut close = esc;
@@ -77,7 +81,7 @@ impl App {
                         });
                     });
                     ui.add_space(8.0);
-                    ui.label(tr("Une bibliothèque de photos rapide et légère. Tes photos ne sont jamais modifiées, et ne changent de place que si tu le demandes : tout s'annule."));
+                    ui.label(tr("Une bibliothèque de photos rapide et légère. Rien ne change dans tes fichiers sans que tu le demandes, et tout s'annule."));
                     ui.add_space(4.0);
                     faint(ui, tr("Ne contacte jamais Internet."));
                     buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
@@ -88,7 +92,7 @@ impl App {
                 }
                 Dialog::Agents => {
                     ui.heading(tr("Utiliser ShelfCraft avec Claude ?"));
-                    ui.label(tr("Un agent IA installé sur ce Mac peut chercher et noter tes photos dans ShelfCraft. Il ne peut rien supprimer. Rien n'est connecté sans ton accord."));
+                    ui.label(tr("Un agent IA installé sur ce Mac peut chercher et noter tes photos dans ShelfCraft. Il ne peut ni déplacer, ni modifier, ni jeter un fichier sans ton accord. Rien n'est connecté sans ton accord."));
                     buttons(ui, &mut |ui| {
                         if primary(ui, tr("Choisir…")) || enter {
                             self.choose_agents();
@@ -295,6 +299,47 @@ impl App {
                         close = true;
                     }
                 }
+                Dialog::Rewrite(r) => close |= self.rewrite_body(ui, r, enter),
+                Dialog::Trash(job) => {
+                    let label = self.trash_summary(ui, job);
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, &label) || enter {
+                            self.launch_trash((**job).clone(), false);
+                            close = true;
+                        }
+                        close |= ui.button(tr("Annuler")).clicked();
+                    });
+                }
+                Dialog::AgentAsk(r @ (Request::Rewrite(_) | Request::Trash(_))) => {
+                    ui.heading(tr("Un agent IA demande ton accord"));
+                    let label = match &*r {
+                        Request::Rewrite(p) => self.rewrite_summary(ui, p),
+                        Request::Trash(j) => self.trash_summary(ui, j),
+                        _ => String::new(),
+                    };
+                    // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
+                    let mut done = None;
+                    buttons(ui, &mut |ui| {
+                        if primary(ui, &label) {
+                            done = Some(true);
+                        }
+                        if ui.button(tr("Refuser")).clicked() || esc {
+                            done = Some(false);
+                        }
+                    });
+                    if done == Some(true) {
+                        match &*r {
+                            Request::Rewrite(p) => self.launch_rewrite(p, true),
+                            Request::Trash(j) => self.launch_trash((**j).clone(), true),
+                            _ => {}
+                        }
+                    }
+                    if done.is_some() {
+                        // Sans effet si l'opération a démarré.
+                        self.engine.refuse_sort();
+                        close = true;
+                    }
+                }
                 Dialog::FramePreset(p) => close |= self.preset_body(ui, p, enter),
                 Dialog::Logos => {
                     self.logos_body(ui);
@@ -315,10 +360,10 @@ impl App {
                     });
                 }
                 Dialog::QuitImport if self.engine.sorting() => {
-                    ui.heading(tr("Un rangement est en cours"));
-                    ui.label(tr("Quitter l'arrête entre deux photos. Ce qui est fait est complet, et le journal des rangements permet de l'annuler plus tard."));
+                    ui.heading(tr("Une opération est en cours"));
+                    ui.label(tr("Quitter l'arrête entre deux photos. Ce qui est fait est complet, et le journal des opérations permet de l'annuler plus tard."));
                     buttons(ui, &mut |ui| {
-                        if primary(ui, tr("Continuer le rangement")) || enter {
+                        if primary(ui, tr("Continuer##opération")) || enter {
                             close = true;
                         }
                         if ui.button(tr("Arrêter et quitter")).clicked() {

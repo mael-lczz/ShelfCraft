@@ -1,5 +1,5 @@
-//! Les outils : définitions et exécution sur le moteur. Aucun ne supprime une photo. Un rangement,
-//! son annulation, un import et la suppression d'une collection attendent l'accord de l'utilisateur
+//! Les outils : définitions et exécution sur le moteur. Aucun n'efface une photo. Toute opération sur
+//! les fichiers, son annulation, un import et la suppression d'une collection attendent l'accord de l'utilisateur
 //! dans l'app.
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -30,6 +30,12 @@ fn tool(name: &str, title: &str, read_only: bool, description: &str, properties:
         "inputSchema": {"type": "object", "properties": properties, "required": required, "additionalProperties": false},
         "annotations": {"title": title, "readOnlyHint": read_only, "destructiveHint": false, "openWorldHint": false},
     })
+}
+
+/// Peut faire disparaître un fichier, même si l'utilisateur doit accepter.
+fn danger(mut t: Value) -> Value {
+    t["annotations"]["destructiveHint"] = json!(true);
+    t
 }
 
 const FLAGS: [(&str, Flag); 3] = [("pick", Flag::Pick), ("reject", Flag::Reject), ("none", Flag::None)];
@@ -159,8 +165,34 @@ pub fn definitions() -> Value {
             "limit": int(tr("Photos à renvoyer, 100 si absent, 500 au plus.")),
         }), &["simulation_id"]),
         tool("apply_simulation", tr("Proposer un rangement"), false, tr("Propose d'appliquer la dernière simulation. L'utilisateur voit le nombre de fichiers et accepte ou refuse dans l'app ; tout peut être annulé."), json!({"simulation_id": int(tr("Numéro donné par simulate_rules ou simulate_move."))}), &["simulation_id"]),
-        tool("list_operations", tr("Journal des rangements"), true, tr("Rangement en cours ou dernier rangement, réponse de l'utilisateur, et journal."), json!({}), &[]),
-        tool("undo_operation", tr("Annuler un rangement"), false, tr("Demande à l'utilisateur de remettre à leur place les photos d'un rangement, même ancien."), json!({"operation_id": int(tr("Rangement (id de list_operations)."))}), &["operation_id"]),
+        tool("simulate_rename", tr("Simuler un renommage"), true, tr("Montre les nouveaux noms qu'aurait chaque photo, sans rien toucher : conflits compris. Un RAW, son JPEG et leurs XMP prennent le même nom. apply_simulation propose ensuite le renommage à l'utilisateur."), json!({
+            "photo_ids": ids,
+            "template": s(tr("Modèle de nom, par exemple {date}_{counter}. Variables : date, time, year, month, day, camera, lens, original name, counter, project.")),
+            "project": s(tr("Valeur de {project}.")),
+            "first": int(tr("Premier numéro de {counter} ; les photos se suivent dans l'ordre donné.")),
+            "clash": {"type": "string", "enum": ["number", "stop"], "description": tr("Nom déjà pris : number ajoute -1, -2 ; stop laisse la photo où elle est. Rien n'est jamais remplacé.")},
+        }), &["photo_ids", "template"]),
+        tool("rotate_files", tr("Proposer une rotation"), false, tr("Propose de corriger l'orientation de nombreuses photos. JPEG, TIFF, DNG : la balise d'orientation du fichier, sans recompresser l'image. RAW, HEIC et PNG : le fichier .xmp. L'utilisateur accepte ou refuse dans l'app ; list_operations donne la réponse, undo_operation annule."), json!({
+            "photo_ids": ids,
+            "turn": {"type": "string", "enum": ["left", "right", "half", "keep"], "description": tr("keep : inscrit dans le fichier la rotation déjà faite dans l'app.")},
+        }), &["photo_ids", "turn"]),
+        tool("find_duplicates", tr("Chercher les doublons"), true, tr("Cherche les photos identiques ou ressemblantes, sans rien toucher. Tourne en arrière-plan : rappelle-le sans argument pour lire l'avancement et les groupes. Dans chaque groupe, la première photo est celle qu'il est conseillé de garder."), json!({
+            "start": {"type": "boolean", "description": tr("Lancer une nouvelle recherche.")},
+            "folder_id": int(tr("Dossier, sous-dossiers compris (id de get_library).")),
+            "likeness": {"type": "integer", "minimum": 0, "maximum": 10, "description": tr("Ressemblance admise : 0 stricte, 10 large, 4 si absent.")},
+            "offset": int(tr("Groupes à sauter, pour lire la suite.")),
+            "limit": int(tr("Groupes à renvoyer, 50 si absent, 200 au plus.")),
+        }), &[]),
+        danger(tool("resolve_duplicates", tr("Proposer de retirer des doublons"), false, tr("Pour chaque groupe, garde une photo et propose de mettre les autres à la Corbeille, ce que l'utilisateur accepte ou refuse dans l'app ; ou les marque rejetées, tout de suite et annulable avec undo. La photo gardée est relue juste avant ; sans elle, rien n'est jeté."), json!({
+            "groups": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["keep", "remove"], "properties": {
+                "keep": int(tr("Photo gardée.")),
+                "remove": ids,
+            }}},
+            "action": {"type": "string", "enum": ["trash", "reject"]},
+            "merge": {"type": "boolean", "description": tr("Réunir notes, mots-clés et collections sur la photo gardée ; oui si absent.")},
+        }), &["groups", "action"])),
+        tool("list_operations", tr("Journal des opérations"), true, tr("Opération en cours ou dernière opération sur les fichiers (rangement, renommage, rotation, doublons), réponse de l'utilisateur, et journal."), json!({}), &[]),
+        tool("undo_operation", tr("Annuler une opération"), false, tr("Demande à l'utilisateur de remettre les fichiers d'une opération comme avant, même ancienne."), json!({"operation_id": int(tr("Opération (id de list_operations)."))}), &["operation_id"]),
         tool("list_frame_presets", tr("Voir les cadres"), true, tr("Modèles de cadre fournis et préréglages de l'utilisateur, avec tous leurs réglages. Sert de référence pour changes."), json!({}), &[]),
         tool("preview_frame", tr("Voir un cadre"), true, tr("Montre une photo encadrée, sans rien écrire : pour vérifier avant make_frames."), json!({
             "photo_id": int(tr("Photo (id de search_photos).")),
@@ -367,6 +399,10 @@ pub fn call(e: &Engine, name: &str, args: &Value) -> Res<Reply> {
         "simulate_rules" => crate::sort::simulate(e, parse(args)?),
         "simulate_move" => crate::sort::moves(e, parse(args)?),
         "read_simulation" => crate::sort::read(e, parse(args)?),
+        "simulate_rename" => crate::files::rename(e, parse(args)?),
+        "rotate_files" => crate::files::rotate(e, parse(args)?),
+        "find_duplicates" => crate::files::duplicates(e, parse(args)?),
+        "resolve_duplicates" => crate::files::resolve(e, parse(args)?),
         "apply_simulation" => crate::sort::apply(e, parse(args)?),
         "list_operations" => crate::sort::operations(e),
         "undo_operation" => crate::sort::undo(e, parse(args)?),

@@ -93,6 +93,15 @@ fn measure(dir: &Path) -> Result {
         }
     }
     frames(&e, &some[..some.len().min(8)])?;
+    let all: Vec<PhotoId> = e.library().visible().map(|p| p.id).collect();
+    for what in ["première fois", "déjà analysées"] {
+        let at = Instant::now();
+        e.find_duplicates(all.clone(), 4);
+        while e.duplicates_state().phase == Some(shelfcraft_engine::Phase::Running) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        println!("doublons, {what:<15} {:.2} s, {} groupes", at.elapsed().as_secs_f64(), e.duplicates().0.len());
+    }
     let at = Instant::now();
     let v = e.library().view(&Scope::All, &Filter::default(), Sort::default());
     println!("trier et filtrer {}      {:.1} ms", v.len(), at.elapsed().as_secs_f64() * 1e3);

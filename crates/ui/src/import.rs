@@ -615,7 +615,7 @@ impl App {
         let both = move |i: &ImportPrefs, x: Var| on && used(&i.rename, x) || i.subfolders && used(&i.folders, x);
         let mut keep = false;
         if v.rename {
-            keep |= saved_templates(ui, v, i);
+            keep |= saved_templates(ui, &mut v.naming, i);
             template_field(ui, tr("Modèle de nom"), &mut i.rename, &[Var::Date, Var::Time, Var::Counter, Var::Name, Var::Project, Var::Camera, Var::Lens]);
             if used(&i.rename, Var::Counter) {
                 ui.horizontal(|ui| {
@@ -865,7 +865,7 @@ pub fn warn(ui: &mut Ui, t: &str) {
 }
 
 /// Champ d'un modèle, et ses variables à cliquer.
-fn template_field(ui: &mut Ui, name: &str, text: &mut String, vars: &[Var]) {
+pub fn template_field(ui: &mut Ui, name: &str, text: &mut String, vars: &[Var]) {
     let e = ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY));
     e.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
     ui.horizontal_wrapped(|ui| {
@@ -882,10 +882,10 @@ fn template_field(ui: &mut Ui, name: &str, text: &mut String, vars: &[Var]) {
 }
 
 /// Modèles enregistrés : choisir, enregistrer, renommer, supprimer. `true` : la liste a changé.
-fn saved_templates(ui: &mut Ui, v: &mut ImportView, i: &mut ImportPrefs) -> bool {
+pub fn saved_templates(ui: &mut Ui, naming: &mut Option<(Option<usize>, String)>, i: &mut ImportPrefs) -> bool {
     let mut keep = false;
     let now = i.templates.iter().position(|t| t.text == i.rename);
-    if let Some((which, mut name)) = v.naming.take() {
+    if let Some((which, mut name)) = naming.take() {
         let mut open = true;
         ui.horizontal(|ui| {
             let e = ui.add(TextEdit::singleline(&mut name).hint_text(tr("Nom du modèle")).desired_width(150.0));
@@ -907,7 +907,7 @@ fn saved_templates(ui: &mut Ui, v: &mut ImportView, i: &mut ImportPrefs) -> bool
             }
         });
         if open {
-            v.naming = Some((which, name));
+            *naming = Some((which, name));
         }
         return keep;
     }
@@ -930,7 +930,7 @@ fn saved_templates(ui: &mut Ui, v: &mut ImportView, i: &mut ImportPrefs) -> bool
         match now {
             Some(k) => {
                 if ui.button(tr("Renommer")).clicked() {
-                    v.naming = Some((Some(k), i.templates[k].name.clone()));
+                    *naming = Some((Some(k), i.templates[k].name.clone()));
                 }
                 if ui.button(tr("Supprimer")).clicked() {
                     i.templates.remove(k);
@@ -939,7 +939,7 @@ fn saved_templates(ui: &mut Ui, v: &mut ImportView, i: &mut ImportPrefs) -> bool
             }
             None => {
                 if ui.add_enabled(Template::parse(&i.rename).is_ok() && !i.rename.trim().is_empty(), egui::Button::new(tr("Enregistrer ce modèle…"))).clicked() {
-                    v.naming = Some((None, String::new()));
+                    *naming = Some((None, String::new()));
                 }
             }
         }

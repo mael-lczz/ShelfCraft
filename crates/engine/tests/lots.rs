@@ -304,7 +304,7 @@ fn modifiee_ailleurs_avant_d_annuler() {
     b.index("A/Vrac", 2);
     b.e().mark(&[b.id("a.jpg"), b.id("b.jpg")], &Change::Rating(3), false);
     b.calm();
-    let ids = vec![b.id("a.jpg"), b.id("b.jpg")];
+    let ids = [b.id("a.jpg"), b.id("b.jpg")];
     let turned = b.turn(&["a.jpg", "b.jpg"], Turn::Left);
     // Une autre écriture passe entre-temps sur « a ».
     let plan = b.e().plan_rewrite(&RewriteAsk { photos: ids[..1].to_vec(), what: What::Embed(vec![Kind::Jpeg]) });
@@ -388,8 +388,9 @@ fn mess(b: &Bench) {
     // Exportée en petit, très compressée, puis sans aucune information.
     let small = image::imageops::resize(&picture(900, 600, 1), 420, 280, image::imageops::FilterType::Triangle);
     b.jpeg("A/Vrac/exports/mer-web.jpg", &small, 50, None);
-    // Rafale : presque la même image, une seconde plus tard.
-    b.jpeg("A/Vrac/mer-2.jpg", &picture(900, 600, 1), 85, date("02"));
+    // Rafale : presque la même image, une seconde plus tard et un léger bougé.
+    let moved = image::imageops::crop_imm(&picture(924, 616, 1), 24, 16, 900, 600).to_image();
+    b.jpeg("A/Vrac/mer-2.jpg", &moved, 92, date("02"));
     b.jpeg("A/Vrac/ville.jpg", &picture(900, 600, 7), 92, date("30"));
     b.jpeg("A/Vrac/noir1.jpg", &image::RgbImage::from_pixel(300, 200, image::Rgb([3, 3, 3])), 90, None);
     b.jpeg("A/Vrac/noir2.jpg", &image::RgbImage::from_pixel(400, 200, image::Rgb([3, 3, 3])), 90, None);
@@ -404,10 +405,14 @@ fn trouver_les_doublons() {
     let before = b.tree();
     let named = |b: &Bench, g: &DupGroup| g.photos.iter().map(|p| b.e().library().get(*p).unwrap().name.clone()).collect::<Vec<_>>();
     let g = b.search(4);
-    assert_eq!(g.len(), 1, "{g:#?}");
-    let n = named(&b, &g[0]);
-    // La rafale, la ville et les images noires n'en sont pas.
-    assert_eq!((n.len(), n[3].as_str(), g[0].exact), (4, "mer-web.jpg", false), "{n:?}");
+    assert_eq!((g.len(), g[0].exact, g[1].exact), (2, true, false), "{g:#?}");
+    let burst = b.id("mer-2.jpg");
+    assert!(b.search(10).iter().all(|g| !g.photos.contains(&burst)), "même au réglage le plus large");
+    assert_eq!(b.search(4), g);
+    // La rafale, la ville et les images noires n'en sont pas ; ni « copies » ni l'export n'est proposé.
+    let (n, m) = (named(&b, &g[0]), named(&b, &g[1]));
+    assert_eq!((n.len(), n[0].as_str(), n[2].as_str()), (3, "mer.jpg", "autre nom.jpg"), "{n:?}");
+    assert_eq!((m.len(), m[0].as_str(), m[3].as_str()), (4, "mer.jpg", "mer-web.jpg"), "{m:?}");
     assert_eq!(b.tree(), before, "chercher ne touche à rien");
     // Rouvrir l'app ne refait pas l'analyse.
     b.open();
@@ -416,7 +421,7 @@ fn trouver_les_doublons() {
     b.e().find_duplicates(ids, 4);
     b.wait("reprise", |e| e.duplicates_state().total == 8 && e.duplicates_state().done == 8);
     b.wait("fin", |e| e.duplicates_state().phase == Some(Phase::Done));
-    assert_eq!(b.e().duplicates().0.len(), 1);
+    assert_eq!(b.e().duplicates().0.len(), 2);
     // Le disque B part : sa copie est montrée, pas jetable, et jamais proposée à garder.
     let gone = b.disks.list.lock().unwrap().pop().unwrap();
     b.wait("départ", |e| !e.library().online("id-B"));
