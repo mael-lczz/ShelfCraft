@@ -2,8 +2,10 @@
 //! passent par `Engine` ; aucune de ses méthodes courantes n'attend un fichier.
 #![forbid(unsafe_code)]
 
+mod browse;
 mod cache;
 mod history;
+mod import;
 mod library;
 mod marks;
 mod scan;
@@ -11,8 +13,10 @@ mod sidecar;
 mod watch;
 mod work;
 
+pub use browse::{Browse, Item, Mounted, Shelf};
 pub use cache::THUMB;
 pub use history::{Action, Step};
+pub use import::{Ask, Group, ImportState, Phase, Plan, Preview};
 pub use library::Library;
 pub use marks::Change;
 pub use shelfcraft_catalog::OpenError;
@@ -23,7 +27,7 @@ use history::History;
 use shelfcraft_catalog::{Db, Write};
 use shelfcraft_core::settings::XmpMode;
 use shelfcraft_core::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -86,6 +90,15 @@ pub(crate) struct Inner {
     stop: AtomicBool,
     /// Les sources ou les volumes ont changé.
     pub rewatch: AtomicU64,
+    /// Volumes branchés, et ceux qui viennent d'arriver.
+    pub mounted: Mutex<Vec<Mounted>>,
+    pub arrivals: Mutex<Vec<Mounted>>,
+    /// Volumes éjectés par l'app : leur départ n'est pas une surprise.
+    pub ejected: Mutex<HashSet<String>>,
+    pub imports: Mutex<import::Imports>,
+    pub import_stop: AtomicBool,
+    /// Une interface peut demander l'accord de l'utilisateur.
+    pub confirm: AtomicBool,
 }
 
 impl Inner {
@@ -171,9 +184,10 @@ impl Engine {
         let guard = only_one()?;
         let mut db = Db::open(&shelfcraft_catalog::path())?;
         let mut lib = Library::new(db.load()?);
-        for v in sys.volumes() {
+        let mounted = sys.volumes();
+        for v in &mounted {
             if let Some(k) = lib.volumes.get_mut(&v.uuid) {
-                *k = (v.name, Some(v.mount));
+                *k = (v.name.clone(), Some(v.mount.clone()));
             }
         }
         let dirty = lib.all().iter().filter(|p| p.unsaved).map(|p| (p.id, Instant::now())).collect();
@@ -202,7 +216,14 @@ impl Engine {
             writing: Mutex::new(()),
             stop: AtomicBool::new(false),
             rewatch: AtomicU64::new(1),
+            mounted: Mutex::default(),
+            arrivals: Mutex::default(),
+            ejected: Mutex::default(),
+            imports: Mutex::default(),
+            import_stop: AtomicBool::new(false),
+            confirm: AtomicBool::new(false),
         });
+        inner.plug(&mounted, true);
         let mut threads = Vec::new();
         let mut spawn = |name: &str, f: Box<dyn FnOnce(&Inner) + Send>| -> Result<(), OpenError> {
             let i = inner.clone();
@@ -413,8 +434,10 @@ impl Engine {
                         lib.synced.insert(p.id, s.clone());
                         lib.insert(p.clone());
                     }
+                    let journal = ids.iter().filter_map(|i| Some((*lib.imported.get(i)?, Some(*i), lib.get(*i)?.print))).collect();
                     drop(lib);
                     self.inner.save_photos(&ids);
+                    self.inner.save(vec![Write::Imported(journal)]);
                 } else {
                     ids.iter().for_each(|i| drop(lib.remove(*i)));
                     drop(lib);
@@ -450,6 +473,12 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        // La copie en cours est nettoyée ; ce qui est copié reste.
+        self.cancel_import();
+        let import = lock(&self.inner.imports).thread.take();
+        if let Some(t) = import {
+            let _ = t.join();
+        }
         // En mode automatique, rien ne reste en attente.
         if self.inner.options().xmp == XmpMode::Auto {
             self.inner.write_sidecars(true);

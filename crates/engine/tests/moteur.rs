@@ -4,7 +4,7 @@
 
 use shelfcraft_core::settings::{HOME_VAR, XmpMode};
 use shelfcraft_core::*;
-use shelfcraft_engine::{Change, Engine, Loaded, Options};
+use shelfcraft_engine::{Ask, Browse, Change, Engine, Loaded, Options, Phase};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -339,4 +339,223 @@ fn disque_debranche_puis_rebranche_ailleurs() {
     b.wait("veille", |e| e.library().all().iter().any(|p| p.missing && p.name == "b.jpg"));
     assert_eq!(before.len(), 2);
     assert_eq!(originals(&new).into_values().next().unwrap(), before[0]);
+}
+
+// --- Import --------------------------------------------------------------------------------------
+
+/// Branche une carte d'appareil photo : `DCIM/100CANON` et `DCIM/101_PANA`.
+fn card(b: &Bench) -> PathBuf {
+    let c = b.dir.join("carte");
+    for d in ["DCIM/100CANON", "DCIM/101_PANA", "PRIVATE"] {
+        std::fs::create_dir_all(c.join(d)).unwrap();
+    }
+    let jpeg = |rel: &str, seed: u8| image::RgbImage::from_fn(640, 480, |x, y| image::Rgb([x as u8 ^ seed, y as u8, seed])).save(c.join(rel)).unwrap();
+    jpeg("DCIM/100CANON/IMG_0001.JPG", 1);
+    std::fs::write(c.join("DCIM/100CANON/IMG_0001.CR3"), b"faux raw de la paire").unwrap();
+    std::fs::write(c.join("DCIM/100CANON/IMG_0001.xmp"), shelfcraft_media::xmp::update(None, &Marks { rating: 5, ..Default::default() }, false, "CR3").unwrap()).unwrap();
+    std::fs::write(c.join("DCIM/100CANON/IMG_0001.JPG.xmp"), shelfcraft_media::xmp::update(None, &Marks { rating: 2, ..Default::default() }, false, "").unwrap()).unwrap();
+    jpeg("DCIM/100CANON/IMG_0002.JPG", 2);
+    // Un autre dossier, un compteur reparti à zéro.
+    jpeg("DCIM/101_PANA/IMG_0001.JPG", 3);
+    std::fs::write(c.join("DCIM/101_PANA/P1.MP4"), b"video").unwrap();
+    std::fs::write(c.join("PRIVATE/x.jpg"), b"pas dans DCIM").unwrap();
+    let day = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_584_000 + 3600);
+    for (k, f) in ["100CANON/IMG_0001.JPG", "100CANON/IMG_0001.CR3", "100CANON/IMG_0002.JPG", "101_PANA/IMG_0001.JPG"].iter().enumerate() {
+        std::fs::File::options().write(true).open(c.join("DCIM").join(f)).unwrap().set_modified(day + Duration::from_secs(if k < 2 { 0 } else { 86_400 * (k as u64 - 1) })).unwrap();
+    }
+    b.disks.0.lock().unwrap().push(volume("CARTE", &c));
+    c
+}
+
+fn read(b: &Bench, root: &Path) -> Arc<Browse> {
+    let x = b.e().browse(root).unwrap();
+    b.wait("lecture", |_| x.shelf().done());
+    x
+}
+fn ids(x: &Browse, ok: impl Fn(&shelfcraft_engine::Item) -> bool) -> HashSet<PhotoId> {
+    x.shelf().items.iter().filter(|p| ok(p)).map(|p| p.id).collect()
+}
+fn finish(b: &Bench) -> shelfcraft_engine::ImportState {
+    b.wait("import", |e| !e.importing());
+    b.e().import_state().unwrap()
+}
+fn names(d: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    v.sort();
+    v
+}
+fn rating(p: PathBuf) -> u8 {
+    shelfcraft_media::xmp::parse(&std::fs::read(p).unwrap()).unwrap().rating
+}
+
+#[test]
+fn import_d_une_carte() {
+    let mut b = Bench::new("import");
+    let c = card(&b);
+    b.wait("carte vue", |e| e.plugged().iter().any(|m| m.card));
+    assert_eq!(b.e().arrivals().len(), 1);
+    assert!(b.e().arrivals().is_empty());
+    let before = originals(&c);
+    let x = read(&b, &c);
+    {
+        let s = x.shelf();
+        assert_eq!((s.items.len(), s.videos), (4, 1), "seulement DCIM, sans les vidéos");
+        assert!(s.items.iter().all(|p| !p.known && p.id < 0 && p.print != 0));
+        let own = |n: &str| s.items.iter().find(|p| p.name == n && p.dir.ends_with("100CANON")).unwrap().xmp.clone();
+        assert_eq!((own("IMG_0001.CR3"), own("IMG_0001.JPG")), (vec!["IMG_0001.xmp".to_string()], vec!["IMG_0001.JPG.xmp".to_string()]));
+    }
+    // Vignettes avant l'import.
+    let one = x.shelf().items.iter().find(|p| p.name == "IMG_0002.JPG").unwrap().id;
+    x.want(vec![one]);
+    let t = Instant::now();
+    while !b.e().loaded().iter().any(|l| matches!(l, Loaded::Thumb(i, Ok(_)) if *i == one)) {
+        assert!(t.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Un fichier de même nom attend déjà à l'arrivée : il ne doit ni être écrasé, ni former une paire.
+    let dest = b.dir.join("disque/Import");
+    std::fs::create_dir_all(dest.join("2025/2025-12-13")).unwrap();
+    std::fs::write(dest.join("2025/2025-12-13/img_0001.png"), b"deja la").unwrap();
+    let o = ImportOptions { dest: dest.clone(), folders: "{année}/{année}-{mois}-{jour}".into(), keywords: vec!["Lieu|Mer".into()], ..Default::default() };
+    let plan = b.e().plan(&x.pick(&ids(&x, |_| true)), &o).unwrap();
+    assert_eq!((plan.photos, plan.groups.len(), plan.clashes), (4, 3, 1));
+    assert!(!dest.join("2025/2025-12-14").exists(), "le plan n'écrit rien");
+    b.e().start_import(Ask::new(&x, &ids(&x, |_| true), o.clone(), false)).unwrap();
+    assert!(b.e().start_import(Ask::new(&x, &ids(&x, |_| true), o.clone(), false)).is_err() || !b.e().importing(), "un seul à la fois");
+    let s = finish(&b);
+    assert_eq!((s.phase, s.done, s.errors.len(), s.message.clone()), (Phase::Done, 4, 0, None));
+    assert_eq!(s.bytes_done, s.bytes);
+    let day = dest.join("2025/2025-12-13");
+    assert_eq!(std::fs::read(day.join("img_0001.png")).unwrap(), b"deja la");
+    for f in ["IMG_0001-2.CR3", "IMG_0001-2.JPG", "IMG_0001-2.xmp", "IMG_0001-2.JPG.xmp"] {
+        assert!(day.join(f).exists(), "{f} : {:?}", names(&day));
+    }
+    // Contenu et date identiques à ceux de la carte, et la carte n'a pas bougé.
+    let copy = originals(&dest);
+    for (from, to) in [("100CANON/IMG_0001.CR3", "2025-12-13/IMG_0001-2.CR3"), ("100CANON/IMG_0002.JPG", "2025-12-14/IMG_0002.JPG"), ("101_PANA/IMG_0001.JPG", "2025-12-15/IMG_0001.JPG")] {
+        assert_eq!(copy[&dest.join("2025").join(to)], before[&c.join("DCIM").join(from)], "{from}");
+    }
+    assert_eq!(originals(&c), before);
+    assert_eq!(names(&c.join("DCIM/100CANON")).len(), 5, "rien n'est écrit sur la carte");
+
+    // Dans la bibliothèque : notes des XMP copiés, mots-clés, collection.
+    b.indexed(5);
+    b.saved();
+    assert_eq!((rating(day.join("IMG_0001-2.xmp")), rating(day.join("IMG_0001-2.JPG.xmp"))), (5, 2));
+    let recent = b.e().library().view(&Scope::Recent, &Filter::default(), Sort::default());
+    assert_eq!((recent.len(), b.e().library().view(&Scope::Import(s.id), &Filter::default(), Sort::default()).len()), (4, 4));
+    let raw = b.photo("IMG_0001-2.CR3").marks;
+    assert_eq!((raw.rating, raw.keywords.as_slice()), (5, ["Lieu|Mer".to_string()].as_slice()));
+    assert!(b.photo("img_0001.png").marks.keywords.is_empty(), "seulement les photos importées");
+    b.e().undo().unwrap();
+    assert!(recent.iter().all(|i| b.e().library().get(*i).unwrap().marks.keywords.is_empty()));
+    assert_eq!(b.photo("IMG_0001-2.CR3").marks.rating, 5);
+
+    // Tout est reconnu, même une photo jetée depuis ; et le journal survit à la relance.
+    std::fs::remove_file(dest.join("2025/2025-12-14/IMG_0002.JPG")).unwrap();
+    b.wait("manquante", |e| e.library().all().iter().any(|p| p.missing));
+    let gone = b.id("IMG_0002.JPG");
+    b.e().forget_missing(&[gone]);
+    x.cancel();
+    b.open();
+    let x = read(&b, &c);
+    assert!(x.shelf().items.iter().all(|p| p.known));
+    let i = b.e().library().imports.values().next().unwrap().clone();
+    assert_eq!((i.photos, i.volume.as_str(), i.mode), (4, "CARTE", ImportMode::Copy));
+    assert_eq!(b.e().library().view(&Scope::Recent, &Filter::default(), Sort::default()).len(), 3);
+}
+
+#[test]
+fn import_renomme_et_refuse() {
+    let b = Bench::new("renomme");
+    let c = card(&b);
+    let before = originals(&c);
+    let x = read(&b, &c);
+    let all = ids(&x, |_| true);
+    let dest = b.photos();
+    let go = |o: ImportOptions, ids: &HashSet<PhotoId>| b.e().start_import(Ask::new(&x, ids, o, false));
+    let o = ImportOptions { dest: dest.clone(), rename: Some("{projet}_{compteur:3}".into()), project: "Été".into(), first: 8, ..Default::default() };
+    assert!(go(ImportOptions { dest: PathBuf::new(), ..o.clone() }, &all).is_err());
+    assert!(go(ImportOptions { dest: c.clone(), ..o.clone() }, &all).is_err(), "jamais sur la carte");
+    assert!(go(ImportOptions { dest: b.dir.join("nulle part"), ..o.clone() }, &all).is_err());
+    assert!(go(ImportOptions { rename: Some("{truc}".into()), ..o.clone() }, &all).is_err());
+    assert!(go(o.clone(), &HashSet::new()).is_err());
+    assert!(b.e().plan(&x.pick(&all), &ImportOptions { rename: Some(" ".into()), ..o.clone() }).is_err());
+    // Un modèle qui donne le même nom à tout le monde : rien n'est perdu.
+    let same = b.e().plan(&x.pick(&all), &ImportOptions { rename: Some("photo".into()), ..o.clone() }).unwrap();
+    assert_eq!((same.clashes, same.groups.iter().map(|g| g.stem.as_str()).collect::<Vec<_>>()), (2, vec!["photo", "photo-2", "photo-3"]));
+    go(o, &all).unwrap();
+    assert_eq!(finish(&b).phase, Phase::Done);
+    // Le RAW, son JPEG et leurs XMP partagent le même nom.
+    assert_eq!(names(&dest), ["Été_008.CR3", "Été_008.JPG", "Été_008.JPG.xmp", "Été_008.xmp", "Été_009.JPG", "Été_010.JPG"]);
+    // Seul le JPEG d'une paire : il ne prend pas le XMP du RAW.
+    let jpeg = ids(&x, |p| p.name == "IMG_0001.JPG" && p.dir.ends_with("100CANON"));
+    let alone = b.dir.join("ailleurs");
+    b.disks.0.lock().unwrap().push(volume("B", &alone));
+    go(ImportOptions { dest: alone.clone(), ..Default::default() }, &jpeg).unwrap();
+    finish(&b);
+    assert_eq!(names(&alone), ["IMG_0001.JPG", "IMG_0001.JPG.xmp"]);
+    assert_eq!(originals(&c), before);
+}
+
+#[test]
+fn import_interrompu() {
+    let b = Bench::new("interrompu");
+    let c = b.dir.join("carte");
+    std::fs::create_dir_all(c.join("DCIM")).unwrap();
+    for k in 0..40u32 {
+        std::fs::write(c.join(format!("DCIM/P{k:03}.RW2")), vec![k as u8; 3 << 20]).unwrap();
+    }
+    b.disks.0.lock().unwrap().push(volume("CARTE", &c));
+    let before = originals(&c);
+    let x = read(&b, &c);
+    let dest = b.photos();
+    let o = ImportOptions { dest: dest.clone(), ..Default::default() };
+    b.e().start_import(Ask::new(&x, &ids(&x, |_| true), o.clone(), false)).unwrap();
+    b.wait("début", |e| e.import_state().unwrap().done >= 3);
+    b.e().cancel_import();
+    let s = finish(&b);
+    assert_eq!(s.phase, Phase::Stopped);
+    assert!(s.done < 40);
+    let full = |d: &Path| {
+        for n in names(d) {
+            assert_eq!(std::fs::read(d.join(&n)).unwrap(), std::fs::read(c.join("DCIM").join(&n)).unwrap(), "{n} est complet");
+        }
+    };
+    full(&dest);
+    assert_eq!(names(&dest).len(), s.done);
+    x.cancel();
+    // La suite : ce qui manque seulement, malgré la carte retirée en cours de route.
+    let x = read(&b, &c);
+    let rest = ids(&x, |p| !p.known);
+    assert_eq!(rest.len(), 40 - s.done);
+    let n = s.done;
+    b.e().start_import(Ask::new(&x, &rest, o, false)).unwrap();
+    b.wait("reprise", |e| e.import_state().unwrap().done >= 2);
+    std::fs::rename(&c, b.dir.join("retiree")).unwrap();
+    let s = finish(&b);
+    if s.done < rest.len() {
+        assert!(s.phase == Phase::Stopped && s.message.is_some(), "{s:?}");
+    }
+    std::fs::rename(b.dir.join("retiree"), &c).unwrap();
+    full(&dest);
+    assert_eq!(names(&dest).len(), n + s.done);
+    assert_eq!(originals(&c), before);
+}
+
+#[test]
+fn indexer_sur_place() {
+    let b = Bench::new("sur-place");
+    let c = card(&b);
+    let before = originals(&c);
+    let x = read(&b, &c);
+    let o = ImportOptions { mode: ImportMode::Index, keywords: vec!["disque".into()], ..Default::default() };
+    b.e().start_import(Ask::new(&x, &HashSet::new(), o, false)).unwrap();
+    let s = finish(&b);
+    assert_eq!((s.phase, s.done), (Phase::Done, 5));
+    b.indexed(5);
+    b.saved();
+    assert!(b.e().library().visible().all(|p| p.marks.keywords == ["disque"]));
+    assert_eq!(originals(&c), before);
 }

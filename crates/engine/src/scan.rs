@@ -7,19 +7,20 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-struct Found {
-    name: String,
-    kind: Kind,
-    size: u64,
-    mtime: i64,
+pub struct Found {
+    pub name: String,
+    pub kind: Kind,
+    pub size: u64,
+    pub mtime: i64,
 }
 
 #[derive(Default)]
-struct Listing {
-    files: Vec<Found>,
+pub struct Listing {
+    pub files: Vec<Found>,
     /// XMP du dossier et leur date.
-    xmp: HashMap<String, i64>,
-    dirs: Vec<String>,
+    pub xmp: HashMap<String, i64>,
+    pub dirs: Vec<String>,
+    pub videos: usize,
 }
 
 pub fn mtime(m: &std::fs::Metadata) -> i64 {
@@ -32,7 +33,7 @@ fn is_package(name: &str) -> bool {
     matches!(ext.as_str(), "app" | "photoslibrary" | "lrdata" | "lrlibrary" | "cocatalog" | "cosessiondb" | "bundle" | "fcpbundle" | "dvr")
 }
 
-fn list(dir: &Path) -> std::io::Result<Listing> {
+pub fn list(dir: &Path) -> std::io::Result<Listing> {
     let mut out = Listing::default();
     for e in std::fs::read_dir(dir)? {
         let Ok(e) = e else { continue };
@@ -53,12 +54,19 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
                 && let Ok(m) = e.metadata()
             {
                 out.xmp.insert(name, mtime(&m));
+            } else if is_video(&name) {
+                out.videos += 1;
             }
         }
     }
     out.files.sort_by(|a, b| filter::natural(&a.name, &b.name));
     out.dirs.sort_by(|a, b| filter::natural(a, b));
     Ok(out)
+}
+
+fn is_video(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|e| e.1.to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "mov" | "mp4" | "m4v" | "avi" | "mts" | "m2ts" | "mxf" | "crm" | "braw" | "r3d")
 }
 
 fn join(a: &str, b: &str) -> String {
@@ -111,7 +119,7 @@ impl Inner {
                     continue;
                 }
                 Err(e) => {
-                    self.notice(shelfcraft_core::tf!("Dossier illisible : {dossier} ({e})", dossier = path.display(), e = shelfcraft_media_io(&e)));
+                    self.notice(shelfcraft_core::tf!("Dossier illisible : {dossier} ({e})", dossier = path.display(), e = io_text(&e)));
                     continue;
                 }
             };
@@ -135,6 +143,16 @@ impl Inner {
         {
             let lib = self.read();
             absent.extend(gone.iter().filter_map(|f| lib.in_folder(*f)).flat_map(|m| m.values().copied()));
+        }
+        // Pendant une éjection, les dossiers se vident un instant avant que le disque ne disparaisse
+        // de la liste : on attend d'être sûr avant de dire qu'une photo manque.
+        if !absent.is_empty() {
+            for _ in 0..4 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if self.stopped() || !self.sys.volumes().iter().any(|v| v.uuid == volume) {
+                    return;
+                }
+            }
         }
         self.update(absent, |p| {
             let change = !p.missing;
@@ -230,6 +248,6 @@ impl Inner {
     }
 }
 
-fn shelfcraft_media_io(e: &std::io::Error) -> String {
+pub fn io_text(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::PermissionDenied { tr("macOS refuse l'accès. Autorise ShelfCraft dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers.").into() } else { e.to_string() }
 }

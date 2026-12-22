@@ -121,6 +121,7 @@ impl Inner {
 
     pub fn poll_volumes(&self) {
         let now = self.sys.volumes();
+        self.plug(&now, false);
         let mut back = Vec::new();
         let mut gone = Vec::new();
         let mut writes = Vec::new();
@@ -148,7 +149,7 @@ impl Inner {
                     }
                 }
                 None => {
-                    if mount.take().is_some() {
+                    if mount.take().is_some() && !lock(&self.ejected).remove(u) {
                         gone.push(name.clone());
                     }
                 }

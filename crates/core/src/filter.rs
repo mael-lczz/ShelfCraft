@@ -91,6 +91,9 @@ pub enum Scope {
     /// Un dossier et ses sous-dossiers.
     Folder(FolderId),
     Missing,
+    /// Photos des imports des 30 derniers jours.
+    Recent,
+    Import(i64),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

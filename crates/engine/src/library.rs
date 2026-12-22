@@ -18,6 +18,11 @@ pub struct Library {
     /// Nom de chaque volume connu, et son point de montage s'il est branché.
     pub volumes: BTreeMap<String, (String, Option<PathBuf>)>,
     active: HashSet<FolderId>,
+    /// Journal des imports, et l'import de chaque photo.
+    pub imports: BTreeMap<i64, Import>,
+    pub imported: HashMap<PhotoId, i64>,
+    /// Empreintes des photos importées un jour, même retirées depuis.
+    pub prints: HashSet<u64>,
     names: HashSet<Arc<str>>,
     last_photo: PhotoId,
     last_folder: FolderId,
@@ -36,6 +41,14 @@ impl Library {
             s.synced.insert(p.id, x);
             s.insert(p);
         }
+        s.imports = l.imports.into_iter().map(|i| (i.id, i)).collect();
+        for (import, photo, print) in l.imported {
+            s.prints.insert(print);
+            if let Some(p) = photo.filter(|p| s.at.contains_key(p)) {
+                s.imported.insert(p, import);
+            }
+        }
+        s.prints.remove(&0);
         s.refresh_active();
         s
     }
@@ -183,7 +196,7 @@ impl Library {
 
     pub fn in_scope<'a>(&'a self, scope: &Scope) -> impl Fn(&Photo) -> bool + 'a {
         let folders: Option<HashSet<FolderId>> = match scope {
-            Scope::All | Scope::Missing => None,
+            Scope::All | Scope::Missing | Scope::Recent | Scope::Import(_) => None,
             Scope::Volume(v) => Some(self.folders.values().filter(|f| f.volume == *v).map(|f| f.id).collect()),
             Scope::Folder(id) => Some(match self.folders.get(id) {
                 Some(root) => self.folders.values().filter(|f| f.volume == root.volume && path_under(&f.path, &root.path)).map(|f| f.id).collect(),
@@ -191,7 +204,15 @@ impl Library {
             }),
         };
         let missing = *scope == Scope::Missing;
-        move |p| (!missing || p.missing) && folders.as_ref().is_none_or(|f| f.contains(&p.folder))
+        let imports: Option<HashSet<i64>> = match scope {
+            Scope::Recent => {
+                let since = date::now() - import::RECENT;
+                Some(self.imports.values().filter(|i| i.at >= since).map(|i| i.id).collect())
+            }
+            Scope::Import(id) => Some(HashSet::from([*id])),
+            _ => None,
+        };
+        move |p| (!missing || p.missing) && imports.as_ref().is_none_or(|l| self.imported.get(&p.id).is_some_and(|i| l.contains(i))) && folders.as_ref().is_none_or(|f| f.contains(&p.folder))
     }
 
     pub fn view(&self, scope: &Scope, filter: &Filter, sort: Sort) -> Vec<PhotoId> {

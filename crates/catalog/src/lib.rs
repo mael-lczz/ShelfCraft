@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Version du format. Chaque ajout : une étape dans `MIGRATIONS`.
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
-const MIGRATIONS: [&str; 1] = ["
+const MIGRATIONS: [&str; 2] = ["
 CREATE TABLE volumes(uuid TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE sources(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, active INTEGER NOT NULL);
 CREATE TABLE folders(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, UNIQUE(volume, path));
@@ -22,6 +22,11 @@ CREATE TABLE photos(
   xmp_print INTEGER NOT NULL, xmp_mtime INTEGER NOT NULL, xmp_marks TEXT NOT NULL
 );
 CREATE INDEX photos_folder ON photos(folder);
+", "
+CREATE TABLE imports(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, volume TEXT NOT NULL, dest TEXT NOT NULL, mode TEXT NOT NULL,
+  photos INTEGER NOT NULL, errors INTEGER NOT NULL, agent INTEGER NOT NULL);
+CREATE TABLE import_files(import INTEGER NOT NULL, photo INTEGER, print INTEGER NOT NULL);
+CREATE INDEX import_files_photo ON import_files(photo);
 "];
 
 #[derive(Debug)]
@@ -56,7 +61,12 @@ pub struct Loaded {
     pub sources: Vec<Source>,
     pub folders: Vec<Folder>,
     pub photos: Vec<(Photo, Synced)>,
+    pub imports: Vec<Import>,
+    /// Import, photo (`None` : oubliée depuis) et empreinte.
+    pub imported: Vec<Imported>,
 }
+
+pub type Imported = (i64, Option<PhotoId>, u64);
 
 #[derive(Debug, Clone)]
 pub enum Write {
@@ -65,6 +75,8 @@ pub enum Write {
     Folder(Folder),
     Photo(Box<(Photo, Synced)>),
     Forget(Vec<PhotoId>),
+    Import(Import),
+    Imported(Vec<Imported>),
 }
 
 pub struct Db {
@@ -178,6 +190,15 @@ impl Db {
             let s = Synced { print: r.get::<_, i64>(29)? as u64, mtime: r.get(30)?, marks: marks(r.get(31)?) };
             out.photos.push((p, s));
         }
+        let mut q = self.c.prepare("SELECT id, at, volume, dest, mode, photos, errors, agent FROM imports ORDER BY id")?;
+        let mode = |s: String| if s == "index" { ImportMode::Index } else { ImportMode::Copy };
+        for r in q.query_map([], |r| Ok(Import { id: r.get(0)?, at: r.get(1)?, volume: r.get(2)?, dest: r.get(3)?, mode: mode(r.get(4)?), photos: r.get::<_, i64>(5)? as usize, errors: r.get::<_, i64>(6)? as usize, agent: r.get(7)? }))? {
+            out.imports.push(r?);
+        }
+        let mut q = self.c.prepare("SELECT import, photo, print FROM import_files")?;
+        for r in q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64)))? {
+            out.imported.push(r?);
+        }
         Ok(out)
     }
 
@@ -249,6 +270,21 @@ fn one(t: &Transaction, w: &Write) -> rusqlite::Result<()> {
             for id in ids {
                 q.execute([id])?;
             }
+            // L'empreinte reste : la photo garde sa mention « déjà importée ».
+            let mut q = t.prepare_cached("UPDATE import_files SET photo = NULL WHERE photo = ?1")?;
+            for id in ids {
+                q.execute([id])?;
+            }
+        }
+        Write::Import(i) => {
+            let mode = if i.mode == ImportMode::Index { "index" } else { "copy" };
+            t.prepare_cached("INSERT OR REPLACE INTO imports VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?.execute(params![i.id, i.at, i.volume, i.dest, mode, i.photos as i64, i.errors as i64, i.agent])?;
+        }
+        Write::Imported(list) => {
+            let mut q = t.prepare_cached("INSERT INTO import_files VALUES(?1, ?2, ?3)")?;
+            for (import, photo, print) in list {
+                q.execute(params![import, photo, *print as i64])?;
+            }
         }
     }
     Ok(())
@@ -280,8 +316,32 @@ mod tests {
         let mut db = Db::open(&path).unwrap();
         let l = db.load().unwrap();
         assert_eq!((l.sources, l.folders, l.photos), (vec![s], vec![f], vec![(p, x)]));
+        let i = Import { id: 3, at: 9, volume: "CARTE".into(), dest: "/x".into(), mode: ImportMode::Index, photos: 1, errors: 2, agent: true };
+        db.write(&[Write::Import(i.clone()), Write::Imported(vec![(3, Some(7), u64::MAX)])]).unwrap();
+        let l = db.load().unwrap();
+        assert_eq!((l.imports, l.imported), (vec![i], vec![(3, Some(7), u64::MAX)]));
         db.write(&[Write::Forget(vec![7])]).unwrap();
-        assert!(db.load().unwrap().photos.is_empty());
+        let l = db.load().unwrap();
+        assert!(l.photos.is_empty());
+        assert_eq!(l.imported, [(3, None, u64::MAX)]);
+    }
+
+    /// Un catalogue de la V0.1 garde tout, et une copie de l'ancien format reste à côté.
+    #[test]
+    fn catalogue_de_la_v0_1() {
+        let path = temp("v1");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch(
+            "INSERT INTO volumes VALUES('V', 'Disque'); INSERT INTO sources VALUES(1, 'V', 'a', 1); INSERT INTO folders VALUES(2, 'V', 'a');
+             INSERT INTO photos VALUES(7,2,'x.RW2','rw2',9,3,1,5,1,0,NULL,5,'X',NULL,35,NULL,NULL,400,NULL,NULL,NULL,6000,4000,1,1920,1280,'{\"rating\":4}',0,NULL,0,0,'{}');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(c);
+        let l = Db::open(&path).unwrap().load().unwrap();
+        assert_eq!((l.photos.len(), l.photos[0].0.marks.rating, l.sources.len(), l.imports.len()), (1, 4, 1, 0));
+        assert!(path.with_extension("v1.sqlite").exists());
     }
 
     #[test]

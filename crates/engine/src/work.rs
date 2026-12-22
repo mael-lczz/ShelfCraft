@@ -123,7 +123,7 @@ impl Inner {
         self.bell.notify_all();
     }
 
-    fn send(&self, l: Loaded) {
+    pub fn send(&self, l: Loaded) {
         let _ = lock(&self.loaded).send(l);
         (self.wake)();
     }
@@ -212,7 +212,12 @@ impl Inner {
                 p.shot = s;
             }
         }
+        // Des mots-clés posés par un import pendant la lecture.
+        let late = lib.get(id).is_some_and(|p| p.unsaved);
         drop(lib);
+        if late {
+            self.mark_dirty(&[id]);
+        }
         self.save_photos(&[id]);
         match (pixels, error) {
             (Some(x), _) if visible() => self.send(Loaded::Thumb(id, Ok(x))),

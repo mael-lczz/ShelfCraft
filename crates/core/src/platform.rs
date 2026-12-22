@@ -16,12 +16,13 @@ impl std::fmt::Debug for Pixels {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Volume {
     /// Identifiant stable du volume : son UUID, jamais son nom ni son point de montage.
     pub uuid: String,
     pub name: String,
     pub mount: PathBuf,
+    /// Peut être débranché ou éjecté : carte, disque externe, image disque. Pas un partage réseau.
     pub removable: bool,
 }
 
@@ -32,6 +33,25 @@ pub trait Platform: Send + Sync {
     fn decode_heic(&self, path: &Path, max: u32) -> Result<Pixels, String>;
     /// Montre le fichier dans le Finder.
     fn reveal(&self, _path: &Path) {}
+    /// Démonte le disque pour qu'on puisse le retirer. Peut prendre plusieurs secondes.
+    fn eject(&self, _mount: &Path) -> Result<(), String> {
+        Err(crate::tr("Ce système ne permet pas d'éjecter un disque depuis ShelfCraft.").into())
+    }
+    /// Place libre sur le disque qui contient `path`.
+    fn free_space(&self, _path: &Path) -> Option<u64> {
+        None
+    }
+    /// Demande que ce fichier se lise et s'écrive sans passer par la mémoire du système : relire une
+    /// copie doit relire le disque.
+    fn uncached(&self, _file: &std::fs::File) {}
+    /// Empêche la mise en veille tant que la valeur existe.
+    fn keep_awake(&self) -> Option<Box<dyn Send>> {
+        None
+    }
+    /// Écart entre l'heure locale et l'heure universelle à cette date, en secondes.
+    fn local_offset(&self, _secs: i64) -> i64 {
+        0
+    }
     /// Verr. Maj est enclenché.
     fn caps_lock(&self) -> bool {
         false

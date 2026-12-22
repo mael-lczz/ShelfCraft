@@ -1,6 +1,6 @@
 //! Réglages et emplacements des fichiers de l'app.
 
-use crate::{Lang, Sort};
+use crate::{ImportPrefs, Lang, Offer, Sort, VolumeRule};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -65,6 +65,11 @@ pub struct Settings {
     pub filter_bar: bool,
     /// La connexion des agents IA a été proposée.
     pub agents_asked: bool,
+    /// Quand un disque est branché.
+    pub offer: Offer,
+    /// Choix par volume (UUID).
+    pub volumes: BTreeMap<String, VolumeRule>,
+    pub import: ImportPrefs,
 }
 
 impl Default for Settings {
@@ -85,6 +90,9 @@ impl Default for Settings {
             overlays: true,
             filter_bar: true,
             agents_asked: false,
+            offer: Offer::default(),
+            volumes: BTreeMap::new(),
+            import: ImportPrefs::default(),
         }
     }
 }
