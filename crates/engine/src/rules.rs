@@ -77,6 +77,18 @@ pub enum SortHow {
     Rules(RuleSet),
     /// Choisi photo par photo : vers ces dossiers.
     Folders(Vec<(Vec<PhotoId>, PathBuf)>, Clash),
+    /// De nouveaux noms, sans changer de dossier.
+    Rename(Naming, Clash),
+}
+
+/// Renommage par lots : le même modèle qu'à l'import.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Naming {
+    pub template: String,
+    pub date: rename::DateStyle,
+    pub project: String,
+    /// Premier numéro de `{compteur}` ; les photos se suivent dans l'ordre donné.
+    pub first: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +159,7 @@ pub struct Line {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sim {
+    pub kind: OpKind,
     pub name: String,
     pub clash: Clash,
     pub lines: Vec<Line>,
@@ -231,6 +244,8 @@ struct Group {
     file_date: bool,
     /// Pourquoi elle ne peut pas bouger.
     stuck: Option<String>,
+    /// Nouveau nom, pour un renommage.
+    named: Option<String>,
 }
 
 /// Où va un groupe : un dossier depuis la racine d'un disque, ou une variable sans valeur.
@@ -314,12 +329,15 @@ pub(crate) fn simulate(i: &Inner, ask: &SortAsk) -> Result<Sim, String> {
             }
             (Mode::First, *clash)
         }
+        SortHow::Rename(_, clash) => (Mode::First, *clash),
     };
+    let naming = if let SortHow::Rename(n, _) = &ask.how { Some((n, rename::Template::parse(&n.template)?)) } else { None };
 
     // --- Les photos, réunies avec leurs compagnes ---
     let mut groups: Vec<Group> = Vec::new();
     let mut wants: Vec<Want> = Vec::new();
     let mut place: HashMap<PhotoId, usize> = HashMap::new();
+    let mut count = 0;
     // Par paquets : l'interface lit la même bibliothèque.
     for part in ask.photos.chunks(2000) {
         let lib = i.read();
@@ -361,6 +379,11 @@ pub(crate) fn simulate(i: &Inner, ask: &SortAsk) -> Result<Sim, String> {
             let from = join(disk, &f.path);
             let text = |f: fn(&Photo) -> Option<&str>| all.iter().find_map(|o| f(o)).unwrap_or_default();
             let facts = Facts { when, camera: text(|p| p.shot.camera.as_deref()), lens: text(|p| p.shot.lens.as_deref()), stem: lead.stem(), keywords: &lead.marks.keywords, ..Default::default() };
+            let named = naming.as_ref().filter(|_| stuck.is_none()).map(|(n, t)| {
+                let counter = n.first.saturating_add(count);
+                count += 1;
+                t.name(&Facts { counter, project: &n.project, date: n.date, ..facts.clone() })
+            });
             if stuck.is_none() {
                 let member = |c: CollectionId| inside.get(&c).is_some_and(|f| f(lead));
                 let around = Around { when, folder: &from, member: &member };
@@ -392,7 +415,7 @@ pub(crate) fn simulate(i: &Inner, ask: &SortAsk) -> Result<Sim, String> {
                     }
                 }
             }
-            groups.push(Group { chosen: vec![*id], names: all.iter().map(|o| o.name.clone()).collect(), stem: lead.stem().into(), folder: p.folder, volume: f.volume.clone(), rel: f.path.clone(), from, bytes: all.iter().map(|o| o.size).sum(), file_date: lead.shot.taken.is_none(), stuck, photos: all.iter().map(|o| o.id).collect() });
+            groups.push(Group { chosen: vec![*id], names: all.iter().map(|o| o.name.clone()).collect(), stem: lead.stem().into(), folder: p.folder, volume: f.volume.clone(), rel: f.path.clone(), from, bytes: all.iter().map(|o| o.size).sum(), file_date: lead.shot.taken.is_none(), stuck, named, photos: all.iter().map(|o| o.id).collect() });
         }
     }
 
@@ -403,6 +426,10 @@ pub(crate) fn simulate(i: &Inner, ask: &SortAsk) -> Result<Sim, String> {
     let mut free: HashMap<String, Option<u64>> = HashMap::new();
     let mut follow: BTreeSet<(String, String)> = BTreeSet::new();
     let mut sim = Sim { name: ask.name.clone(), clash, ..Default::default() };
+    if naming.is_some() {
+        rename_lines(&groups, &volumes, clash, &mut sim);
+        return Ok(sim);
+    }
     let mut next = wants.into_iter().peekable();
     for (k, g) in groups.iter().enumerate() {
         let files = here.entry(g.folder).or_insert_with(|| {
@@ -517,6 +544,85 @@ pub(crate) fn simulate(i: &Inner, ask: &SortAsk) -> Result<Sim, String> {
     let list: Vec<(String, String)> = follow.into_iter().filter(|(v, p)| !known(v, p)).collect();
     sim.follow = list.iter().filter(|(v, p)| !list.iter().any(|(w, q)| v == w && p != q && path_under(p, q))).cloned().collect();
     Ok(sim)
+}
+
+/// Renommage : un nom que laisse une photo peut servir à une autre.
+fn rename_lines(groups: &[Group], volumes: &[Volume], clash: Clash, sim: &mut Sim) {
+    sim.kind = OpKind::Rename;
+    let title: Arc<str> = tr("Renommage").into();
+    let act = Arc::new(Act::Move(rules::Place::default()));
+    let mut folders: BTreeMap<FolderId, Vec<usize>> = BTreeMap::new();
+    for (k, g) in groups.iter().enumerate() {
+        folders.entry(g.folder).or_default().push(k);
+    }
+    let mut out: Vec<Option<Line>> = vec![None; groups.len()];
+    for list in folders.into_values() {
+        let v = volumes.iter().find(|v| v.uuid == groups[list[0]].volume);
+        let dir = v.map(|v| v.mount.join(&groups[list[0]].rel)).unwrap_or_default();
+        let files: HashSet<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
+        let all = stems(&dir);
+        let locked = v.is_some_and(|v| v.read_only);
+        let gone = |g: &Group| g.names.iter().any(|n| !files.contains(&n.to_lowercase()));
+        let moves = |g: &Group| !locked && g.stuck.is_none() && !gone(g) && g.named.as_ref().is_some_and(|n| *n != g.stem);
+        // Les photos qui gardent leur nom le gardent pour elles ; il peut en rester plus que prévu si
+        // d'autres sont bloquées, d'où la boucle.
+        let mut stay: HashSet<usize> = list.iter().copied().filter(|k| !moves(&groups[*k])).collect();
+        let names = loop {
+            let mut taken = all.clone();
+            for k in list.iter().filter(|k| !stay.contains(k)) {
+                taken.remove(&groups[*k].stem.to_lowercase());
+            }
+            let mut names: HashMap<usize, (String, bool)> = HashMap::new();
+            let mut blocked = Vec::new();
+            for k in list.iter().filter(|k| !stay.contains(k)) {
+                let want = groups[*k].named.clone().unwrap_or_default();
+                let clashes = taken.contains(&want.to_lowercase());
+                if clashes && clash == Clash::Stop {
+                    blocked.push(*k);
+                    continue;
+                }
+                let name = if clashes { bump(&want, &taken, 1) } else { want };
+                taken.insert(name.to_lowercase());
+                names.insert(*k, (name, clashes));
+            }
+            if blocked.is_empty() {
+                break names;
+            }
+            stay.extend(blocked);
+        };
+        for k in list {
+            let g = &groups[k];
+            let want = g.named.clone().unwrap_or_else(|| g.stem.clone());
+            let (name, status) = match names.get(&k) {
+                Some((n, clashes)) => (n.clone(), if *clashes { Status::Numbered } else { Status::Go }),
+                None if g.stuck.is_some() => (String::new(), Status::Unsorted(g.stuck.clone().unwrap_or_default())),
+                None if gone(g) => (String::new(), Status::Unsorted(tr("Fichier introuvable").into())),
+                None if locked => (want, Status::Blocked(tr("Ce disque est en lecture seule.").into())),
+                None if want == g.stem => (want, Status::Here),
+                None => (want, Status::Blocked(tr("Ce nom est déjà pris").into())),
+            };
+            let xmp = std::iter::once(&g.stem).chain(&g.names).filter(|n| files.contains(&format!("{}.xmp", n.to_lowercase()))).count();
+            let tail = &g.names[0][g.stem.len()..];
+            out[k] = Some(Line {
+                photos: g.photos.clone(),
+                chosen: g.chosen.clone(),
+                rule: None,
+                title: title.clone(),
+                act: Some(act.clone()),
+                from: join(&g.from, &g.names[0]),
+                to: if name.is_empty() { name.clone() } else { format!("{name}{tail}") },
+                files: g.names.len() + xmp,
+                bytes: g.bytes,
+                file_date: g.file_date,
+                away: false,
+                folder: g.folder,
+                stem: g.stem.clone(),
+                dest: status.goes().then(|| (g.volume.clone(), g.rel.clone(), name)),
+                status,
+            });
+        }
+    }
+    sim.lines = out.into_iter().flatten().collect();
 }
 
 impl Engine {

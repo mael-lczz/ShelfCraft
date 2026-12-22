@@ -4,12 +4,14 @@
 
 mod browse;
 mod cache;
+mod dups;
 mod frames;
 mod history;
 mod import;
 mod library;
 mod marks;
 mod organize;
+mod rewrite;
 mod rules;
 mod scan;
 mod shelf;
@@ -26,7 +28,9 @@ pub use import::{Ask, Group, ImportState, Phase, Plan, Preview};
 pub use library::Library;
 pub use marks::Change;
 pub use organize::{Pairs, Request};
-pub use rules::{Later, Line, Sim, SortAsk, SortHow, Status, Totals, parse as parse_rules, write as write_rules};
+pub use dups::{DupGroup, DupState, TrashGroup, TrashJob};
+pub use rewrite::{RewriteAsk, RewriteLater, RewritePlan, Turn, What};
+pub use rules::{Later, Line, Naming, Sim, SortAsk, SortHow, Status, Totals, parse as parse_rules, write as write_rules};
 pub use shelfcraft_catalog::OpenError;
 pub use sort::SortState;
 pub use work::Loaded;
@@ -114,6 +118,7 @@ pub(crate) struct Inner {
     /// Jeux de règles, relus au démarrage.
     pub rules: Mutex<shelf::Shelf<RuleSet>>,
     pub frames: frames::Studio,
+    pub dups: dups::Dups,
     /// Essais : le rangement s'arrête net après ce nombre d'étapes, comme une panne.
     pub fuse: std::sync::atomic::AtomicI64,
     /// Une interface peut demander l'accord de l'utilisateur.
@@ -228,7 +233,7 @@ impl Engine {
         let guard = only_one()?;
         let mut db = Db::open(&shelfcraft_catalog::path())?;
         let mut lib = Library::new(db.load()?);
-        let cut: Vec<(Operation, Vec<OpFile>)> = lib.operations.values().filter(|o| o.state == OpState::Running).map(|o| Ok((o.clone(), db.op_files(o.id)?))).collect::<Result<_, OpenError>>()?;
+        let cut: Vec<(Operation, Vec<OpFile>, Vec<Rewrite>)> = lib.operations.values().filter(|o| o.state == OpState::Running).map(|o| Ok((o.clone(), db.op_files(o.id)?, db.rewrites(o.id)?))).collect::<Result<_, OpenError>>()?;
         let mounted = sys.volumes();
         for v in &mounted {
             if let Some(k) = lib.volumes.get_mut(&v.uuid) {
@@ -272,6 +277,7 @@ impl Engine {
             sort_stop: AtomicBool::new(false),
             rules: Mutex::new(shelf::Shelf::load()),
             frames: frames::Studio::load(),
+            dups: dups::Dups::default(),
             fuse: std::sync::atomic::AtomicI64::new(i64::MAX),
         });
         inner.plug(&mounted, true);
@@ -286,8 +292,8 @@ impl Engine {
             "parcours",
             Box::new(move |i| {
                 // Un rangement coupé net se répare avant de regarder les dossiers.
-                for (o, files) in cut {
-                    i.recover(o, files);
+                for (o, files, rewrites) in cut {
+                    i.recover(o, files, rewrites);
                 }
                 while !i.stopped() {
                     if let Ok(a) = scan_rx.recv_timeout(Duration::from_millis(200)) {
@@ -531,6 +537,11 @@ impl Drop for Engine {
         self.cancel_import();
         self.cancel_sort();
         self.cancel_frames();
+        self.stop_duplicates();
+        let dups = lock(&self.inner.dups.thread).take();
+        if let Some(t) = dups {
+            let _ = t.join();
+        }
         let frames = lock(&self.inner.frames.run).thread.take();
         if let Some(t) = frames {
             let _ = t.join();

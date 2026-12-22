@@ -22,7 +22,7 @@ pub use filter::{Cmp, Filter, Scope, Sort, SortKey};
 pub use i18n::{Lang, tr};
 pub use import::{Import, ImportMode, ImportOptions, ImportPrefs, NamedTemplate, Offer, OnPlug, VolumeRule};
 pub use model::*;
-pub use operation::{OpFile, OpState, Operation};
+pub use operation::{OpFile, OpKind, OpState, Operation, Rewrite};
 pub use platform::{Pixels, Platform, Volume};
 pub use rules::RuleSet;
 pub use settings::Settings;

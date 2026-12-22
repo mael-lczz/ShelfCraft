@@ -43,6 +43,17 @@ pub trait Platform: Send + Sync {
     fn trash(&self, _path: &Path) -> Result<(), String> {
         Err(crate::tr("Ce système n'a pas de Corbeille accessible.").into())
     }
+    /// Comme `trash`, et dit où le fichier se trouve maintenant, pour pouvoir le reprendre.
+    fn trash_to(&self, path: &Path) -> Result<Option<PathBuf>, String> {
+        self.trash(path).map(|_| None)
+    }
+    /// Donne à `to` les dates, les droits et les étiquettes du Finder de `from`.
+    fn copy_attributes(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        let m = std::fs::metadata(from)?;
+        let f = std::fs::File::options().write(true).open(to)?;
+        f.set_times(std::fs::FileTimes::new().set_modified(m.modified()?))?;
+        f.set_permissions(m.permissions())
+    }
     /// Renomme ou déplace sur le même disque, sans jamais remplacer un fichier.
     fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         rename_new(from, to)

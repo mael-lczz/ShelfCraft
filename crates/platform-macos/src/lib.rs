@@ -36,6 +36,25 @@ impl Platform for Mac {
     fn trash(&self, path: &Path) -> Result<(), String> {
         volumes::trash(path)
     }
+    fn trash_to(&self, path: &Path) -> Result<Option<std::path::PathBuf>, String> {
+        volumes::trash_to(path)
+    }
+    fn copy_attributes(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::from);
+        let (a, b) = (c(from)?, c(to)?);
+        // Droits, étiquettes et commentaires du Finder, dates.
+        // SAFETY: deux chaînes C valides pendant l'appel ; aucun état n'est demandé.
+        if unsafe { libc::copyfile(a.as_ptr(), b.as_ptr(), std::ptr::null_mut(), libc::COPYFILE_METADATA) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let m = std::fs::metadata(from)?;
+        let mut t = std::fs::FileTimes::new().set_modified(m.modified()?);
+        if let Ok(c) = m.created() {
+            t = std::os::macos::fs::FileTimesExt::set_created(t, c);
+        }
+        std::fs::File::open(to)?.set_times(t)
+    }
     fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
         let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::from);

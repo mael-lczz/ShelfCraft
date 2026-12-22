@@ -60,9 +60,16 @@ pub fn free(path: &Path) -> Option<u64> {
 
 /// Corbeille de macOS, celle du disque où se trouve le fichier.
 pub fn trash(path: &Path) -> Result<(), String> {
+    trash_to(path).map(drop)
+}
+
+/// La même, et l'endroit où le fichier est arrivé.
+pub fn trash_to(path: &Path) -> Result<Option<std::path::PathBuf>, String> {
     objc2::rc::autoreleasepool(|_| {
         let s = path.to_str().ok_or_else(|| path.display().to_string())?;
         let url = NSURL::fileURLWithPath(&NSString::from_str(s));
-        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
+        let mut to: Option<Retained<NSURL>> = None;
+        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, Some(&mut to)).map_err(|e| e.localizedDescription().to_string())?;
+        Ok(to.and_then(|u| u.to_file_path()))
     })
 }

@@ -81,6 +81,12 @@ pub struct Settings {
     /// Cadre en cours de réglage, et le préréglage dont il vient.
     pub frame: crate::frame::Frame,
     pub frame_preset: String,
+    /// Types de fichier dans lesquels les notes peuvent être écrites. Aucun par défaut.
+    pub embed: Vec<crate::Kind>,
+    /// Recherche de doublons : ressemblance exigée (0 stricte, 10 large), et analyse à reprendre.
+    pub likeness: u8,
+    pub duplicates_running: bool,
+    pub merge_marks: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +115,10 @@ impl Default for Settings {
             last_rules: String::new(),
             frame: crate::frame::Frame::default(),
             frame_preset: String::new(),
+            embed: Vec::new(),
+            likeness: 4,
+            duplicates_running: false,
+            merge_marks: true,
         }
     }
 }

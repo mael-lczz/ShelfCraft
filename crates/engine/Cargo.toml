@@ -17,7 +17,7 @@ notify.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
 xxhash-rust.workspace = true
+blake3.workspace = true
 
 [dev-dependencies]
-blake3.workspace = true
 image.workspace = true

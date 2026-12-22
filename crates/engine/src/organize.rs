@@ -19,6 +19,10 @@ pub enum Request {
     UndoOperation(i64),
     /// Créer des images encadrées.
     Frames(Box<crate::FrameJob>),
+    /// Écrire dans des photos.
+    Rewrite(Arc<crate::RewritePlan>),
+    /// Mettre des doublons à la Corbeille.
+    Trash(Box<crate::TrashJob>),
 }
 
 /// Groupe d'une photo à l'écran : ses photos dans l'ordre, et s'il est ouvert.

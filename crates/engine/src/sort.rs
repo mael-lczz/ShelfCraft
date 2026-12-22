@@ -1,4 +1,4 @@
-//! Rangement : déplacer, copier, et tout annuler.
+//! Rangement et renommage : déplacer, copier, et tout annuler.
 //!
 //! Chaque fichier est inscrit au journal avant d'être touché. Sur le même disque, il est renommé
 //! sans jamais remplacer un autre ; vers un autre disque, il est copié, relu et comparé, puis
@@ -30,6 +30,7 @@ pub struct SortState {
     pub id: i64,
     pub name: String,
     pub phase: Phase,
+    pub kind: OpKind,
     /// Remet les photos à leur place.
     pub undo: bool,
     pub agent: bool,
@@ -49,7 +50,7 @@ pub struct Sorts {
     count: i64,
 }
 
-enum Bad {
+pub(crate) enum Bad {
     /// Ce groupe seulement.
     Skip(String),
     /// Rien d'autre ne pourra être fait.
@@ -78,13 +79,60 @@ struct Task {
     /// Nom commun, avant et après.
     stem: String,
     new: String,
+    /// Première moitié d'un échange de noms : la photo passe par un nom provisoire.
+    half: bool,
+    /// Seconde moitié : attend que tout le reste soit fait.
+    late: bool,
+}
+
+/// Met les déplacements dans un ordre où chaque nom est libre à son tour. Une photo peut prendre le
+/// nom qu'une autre quitte ; deux photos qui échangent leurs noms passent par un nom provisoire.
+fn untangle(tasks: Vec<Task>, op: i64) -> Vec<Task> {
+    type Key = (String, String, String);
+    let from = |t: &Task| -> Key { (t.from.0.clone(), t.from.1.to_lowercase(), t.stem.to_lowercase()) };
+    let to = |t: &Task| -> Key { (t.to.0.clone(), t.to.1.to_lowercase(), t.new.to_lowercase()) };
+    let at: std::collections::HashMap<Key, usize> = tasks.iter().enumerate().filter(|t| !t.1.copy).map(|(k, t)| (from(t), k)).collect();
+    // Qui doit partir avant : celle qui occupe la place voulue.
+    let before: Vec<Option<usize>> = tasks.iter().map(|t| at.get(&to(t)).copied()).collect();
+    let mut state = vec![0u8; tasks.len()];
+    let (mut order, mut split) = (Vec::with_capacity(tasks.len()), HashSet::new());
+    for k in 0..tasks.len() {
+        let (mut path, mut next) = (Vec::new(), Some(k));
+        while let Some(n) = next.filter(|n| state[*n] == 0) {
+            state[n] = 1;
+            path.push(n);
+            next = before[n];
+        }
+        // On retombe sur ce chemin : un cercle. Un seul nom provisoire suffit à l'ouvrir.
+        if let Some(n) = next.filter(|n| state[*n] == 1) {
+            split.insert(n);
+        }
+        for n in path.into_iter().rev() {
+            state[n] = 2;
+            order.push(n);
+        }
+    }
+    let mut slots: Vec<Option<Task>> = tasks.into_iter().map(Some).collect();
+    let (mut first, mut middle, mut last) = (Vec::new(), Vec::new(), Vec::new());
+    for n in order {
+        let Some(t) = slots[n].take() else { continue };
+        if !split.contains(&n) {
+            middle.push(t);
+            continue;
+        }
+        let hop = format!("{}-shelfcraft-{op}-{n}", t.stem);
+        let moved = |name: &str| format!("{hop}{}", name.get(t.stem.len()..).unwrap_or_default());
+        last.push(Task { copy: false, photos: t.photos.iter().map(|p| (p.0, moved(&p.1))).collect(), from: t.from.clone(), to: t.to.clone(), stem: hop.clone(), new: t.new.clone(), half: false, late: true });
+        first.push(Task { to: t.from.clone(), new: hop.clone(), half: true, ..t });
+    }
+    first.into_iter().chain(middle).chain(last).collect()
 }
 
 fn join(a: &str, b: &str) -> String {
     if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a}/{b}") }
 }
 
-fn split(p: &str) -> (&str, &str) {
+pub(crate) fn split(p: &str) -> (&str, &str) {
     p.rsplit_once('/').unwrap_or(("", p))
 }
 
@@ -92,12 +140,12 @@ fn stem_of(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |s| s.0)
 }
 
-fn there(p: &Path) -> bool {
+pub(crate) fn there(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
 
 /// XMP d'un groupe, avec leur vrai nom sur le disque.
-fn sidecars(dir: &Path, stem: &str, names: &[(Option<PhotoId>, String)]) -> Vec<String> {
+pub(crate) fn sidecars(dir: &Path, stem: &str, names: &[(Option<PhotoId>, String)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for n in std::iter::once(stem).chain(names.iter().map(|n| n.1.as_str())) {
         for ext in ["xmp", "XMP"] {
@@ -143,12 +191,12 @@ fn same_content(sys: &dyn Platform, a: &Path, b: &Path) -> bool {
     }
 }
 
-struct Run<'a> {
-    i: &'a Inner,
-    op: Operation,
+pub(crate) struct Run<'a> {
+    pub i: &'a Inner,
+    pub op: Operation,
     /// Prochain numéro de ligne et de groupe du journal.
-    n: i64,
-    group: i64,
+    pub n: i64,
+    pub group: i64,
     clash: Clash,
     /// Dossiers où des copies sont arrivées : à parcourir à la fin.
     fresh: BTreeSet<(String, String)>,
@@ -156,23 +204,23 @@ struct Run<'a> {
 }
 
 impl Inner {
-    fn sort_state(&self, f: impl FnOnce(&mut SortState)) {
+    pub(crate) fn sort_state(&self, f: impl FnOnce(&mut SortState)) {
         if let Some(s) = &mut lock(&self.sorts).state {
             f(s);
         }
         (self.wake)();
     }
-    fn tick(&self) -> Result<(), Bad> {
+    pub(crate) fn tick(&self) -> Result<(), Bad> {
         if self.fuse.load(Ordering::Relaxed) == i64::MAX || self.fuse.fetch_sub(1, Ordering::Relaxed) > 0 { Ok(()) } else { Err(Bad::Cut) }
     }
-    fn at(&self, p: &(String, String)) -> Result<PathBuf, Bad> {
+    pub(crate) fn at(&self, p: &(String, String)) -> Result<PathBuf, Bad> {
         let lib = self.read();
         lib.resolve(&p.0, &p.1).ok_or_else(|| Bad::Halt(tf!("Le disque « {nom} » n'est plus accessible.", nom = lib.volumes.get(&p.0).map_or("?", |v| v.0.as_str()))))
     }
 
     /// Le dossier dans la bibliothèque, avec ceux qui le contiennent, pour que l'arborescence soit
     /// complète.
-    fn folder_row(&self, lib: &mut crate::Library, at: &(String, String), w: &mut Vec<Write>) -> FolderId {
+    pub(crate) fn folder_row(&self, lib: &mut crate::Library, at: &(String, String), w: &mut Vec<Write>) -> FolderId {
         let root = lib.sources.iter().filter(|s| s.active && s.volume == at.0 && path_under(&at.1, &s.path)).map(|s| s.path.clone()).min_by_key(String::len).unwrap_or_else(|| at.1.clone());
         let mut path = root.clone();
         let mut rest = at.1[root.len()..].split('/').filter(|p| !p.is_empty());
@@ -213,7 +261,7 @@ impl Inner {
 
     /// Remet d'accord le disque, le journal et la bibliothèque. Un groupe à moitié déplacé revient à
     /// son point de départ, ou finit d'arriver si ses originaux sont déjà à la Corbeille.
-    pub fn recover(&self, mut op: Operation, files: Vec<OpFile>) {
+    fn recover_moves(&self, mut op: Operation, files: Vec<OpFile>) {
         let mut groups: BTreeMap<i64, Vec<OpFile>> = BTreeMap::new();
         for f in files {
             groups.entry(f.group).or_default().push(f);
@@ -230,7 +278,13 @@ impl Inner {
         let _w = lock(&self.writing);
         let mut dirs: HashSet<PathBuf> = HashSet::new();
         let mut done = 0;
-        for g in groups.values_mut() {
+        // Du dernier groupe au premier : un renommage peut donner à une photo le nom qu'une autre vient
+        // de quitter. `taken` : les noms où une photo suivante est bien arrivée.
+        let mut taken: HashSet<PathBuf> = HashSet::new();
+        // Les noms qu'une photo n'a fait que traverser, et les photos dont la place est déjà connue.
+        let mut passed: HashSet<PathBuf> = HashSet::new();
+        let mut settled: HashSet<PhotoId> = HashSet::new();
+        for g in groups.values_mut().rev() {
             let list: Vec<(PathBuf, PathBuf)> = g.iter().filter_map(paths).collect();
             dirs.extend(list.iter().filter_map(|l| l.1.parent().map(Path::to_path_buf)));
             for (f, (from, to)) in g.iter().zip(&list) {
@@ -239,7 +293,8 @@ impl Inner {
                     let _ = self.sys.trash(to);
                 }
             }
-            let at: Vec<(bool, bool)> = list.iter().map(|(a, b)| (there(a), there(b))).collect();
+            let still = |a: &Path| there(a) && !taken.contains(a);
+            let at: Vec<(bool, bool)> = list.iter().map(|(a, b)| (still(a), there(b) || passed.contains(b))).collect();
             let copy = g.iter().any(|f| f.copy);
             if copy {
                 let whole = list.iter().all(|(a, b)| there(b) && same_content(&*self.sys, a, b)) || g.iter().all(|f| f.done);
@@ -264,7 +319,7 @@ impl Inner {
                 }
             } else {
                 for ((a, b), f) in list.iter().zip(g.iter_mut()) {
-                    if !there(a) && there(b) {
+                    if !still(a) && there(b) {
                         f.done = self.sys.rename_new(b, a).is_err();
                     } else {
                         f.done = false;
@@ -278,7 +333,7 @@ impl Inner {
                     let (dir, name) = split(&f.to.1);
                     lib.folder_id(&f.to.0, dir).and_then(|d| lib.in_folder(d)).and_then(|m| m.get(name)).copied().filter(|id| Some(*id) != f.photo)
                 };
-                g.iter().zip(&list).filter(|(f, l)| !f.done && !there(&l.1)).filter_map(|(f, _)| seen(f)).collect()
+                g.iter().zip(&list).filter(|(f, l)| (f.copy || f.from.0 != f.to.0) && !f.done && !there(&l.1)).filter_map(|(f, _)| seen(f)).collect()
             };
             if !gone.is_empty() {
                 let mut lib = self.write();
@@ -286,8 +341,13 @@ impl Inner {
                 drop(lib);
                 self.save(vec![Write::Forget(gone)]);
             }
-            self.adopt(g);
-            done += g.iter().filter(|f| f.done && f.photo.is_some()).count();
+            taken.extend(g.iter().zip(&list).filter(|x| x.0.done).map(|x| x.1.1.clone()));
+            passed.extend(g.iter().zip(&list).filter(|x| x.0.done).map(|x| x.1.0.clone()));
+            let last: Vec<OpFile> = g.iter().filter(|f| f.photo.is_none_or(|p| !settled.contains(&p))).cloned().collect();
+            self.adopt(&last);
+            let new: Vec<PhotoId> = last.iter().filter(|f| f.done).filter_map(|f| f.photo).collect();
+            done += new.len();
+            settled.extend(new);
         }
         for d in dirs {
             let mine = format!("{TEMP}{}-", op.id);
@@ -315,8 +375,25 @@ impl Inner {
     }
 }
 
+impl Inner {
+    /// Après une coupure, selon ce que faisait l'opération.
+    pub fn recover(&self, op: Operation, files: Vec<OpFile>, rewrites: Vec<Rewrite>) {
+        match op.extra.kind {
+            OpKind::Sort | OpKind::Rename => self.recover_moves(op, files),
+            OpKind::Rotate | OpKind::Embed => self.recover_rewrites(op, rewrites),
+            OpKind::Trash => self.recover_trash(op, files),
+        }
+    }
+}
+
+impl<'a> Run<'a> {
+    pub fn new(i: &'a Inner, op: Operation, clash: Clash) -> Run<'a> {
+        Run { i, op, n: 0, group: 0, clash, fresh: BTreeSet::new(), last: Instant::now() }
+    }
+}
+
 impl Run<'_> {
-    fn save(&mut self, files: &[OpFile]) {
+    pub fn save(&mut self, files: &[OpFile]) {
         let mut w = Vec::new();
         if !files.is_empty() {
             w.push(Write::OpFiles(files.to_vec()));
@@ -328,7 +405,7 @@ impl Run<'_> {
         self.i.save(w);
     }
     /// Sur le disque, ou on n'y touche pas.
-    fn swear(&self, files: &[OpFile]) -> Result<(), Bad> {
+    pub fn swear(&self, files: &[OpFile]) -> Result<(), Bad> {
         let w = vec![Write::Operation(Box::new(self.op.clone())), Write::OpFiles(files.to_vec())];
         if self.i.save_now(w) { Ok(()) } else { Err(Bad::Halt(tr("Le journal n'a pas pu être écrit : rien n'est déplacé sans lui.").into())) }
     }
@@ -548,10 +625,10 @@ impl Run<'_> {
 
     fn all(&mut self, tasks: Vec<Task>) -> Result<(), Bad> {
         let i = self.i;
-        let mut tasks = tasks.into_iter();
+        let mut tasks = tasks.into_iter().peekable();
         loop {
             let mut pack: Vec<(Task, Vec<OpFile>)> = Vec::new();
-            for t in tasks.by_ref().take(PACK) {
+            while let Some(t) = tasks.next_if(|t| pack.is_empty() || pack.len() < PACK && !t.late) {
                 match self.rows(&t) {
                     Ok(r) => pack.push((t, r)),
                     Err(Bad::Skip(m)) => self.failed(&t, m),
@@ -559,7 +636,7 @@ impl Run<'_> {
                 }
             }
             if pack.is_empty() {
-                if tasks.len() == 0 {
+                if tasks.peek().is_none() {
                     return Ok(());
                 }
                 continue;
@@ -571,7 +648,7 @@ impl Run<'_> {
                 }
                 match self.one(&mut t, &mut files) {
                     Ok(()) => {
-                        self.op.done += t.photos.len();
+                        self.op.done += if t.half { 0 } else { t.photos.len() };
                         self.save(&files);
                         let done = self.op.done;
                         i.sort_state(|s| s.done = done);
@@ -652,7 +729,7 @@ impl Run<'_> {
     }
 
     /// Défait ce qui n'est pas un déplacement : copies, marques, collections, dossiers créés.
-    fn revert(&mut self, old: &Operation, copies: &[OpFile]) -> Result<(), Bad> {
+    pub fn revert(&mut self, old: &Operation, copies: &[OpFile]) -> Result<(), Bad> {
         let i = self.i;
         for f in copies {
             i.tick()?;
@@ -727,7 +804,7 @@ impl Run<'_> {
     }
 
     /// Clôt l'opération. `false` : tout n'est pas fait.
-    fn finish(mut self, r: Result<(), Bad>) -> bool {
+    pub fn finish(mut self, r: Result<(), Bad>) -> bool {
         let i = self.i;
         if matches!(r, Err(Bad::Cut)) {
             i.sort_state(|s| s.phase = Phase::Stopped);
@@ -795,6 +872,11 @@ impl Engine {
         self.inner.save_now(Vec::new());
         shelfcraft_catalog::op_files(id)
     }
+    /// Photos réécrites par une opération, relues dans le catalogue.
+    pub fn operation_rewrites(&self, id: i64) -> Result<Vec<Rewrite>, String> {
+        self.inner.save_now(Vec::new());
+        shelfcraft_catalog::rewrites(id)
+    }
     /// Essais seulement : le prochain rangement s'arrête net après `n` étapes.
     #[doc(hidden)]
     pub fn cut_after(&self, n: i64) {
@@ -803,7 +885,7 @@ impl Engine {
 
     /// Une demande d'agent attend l'accord de l'utilisateur.
     pub fn ask_sort(&self, sim: Arc<Sim>) -> Result<(), String> {
-        let state = SortState { name: sim.name.clone(), phase: Phase::Waiting, agent: true, total: sim.lines.len(), ..Default::default() };
+        let state = SortState { name: sim.name.clone(), kind: sim.kind, phase: Phase::Waiting, agent: true, total: sim.lines.len(), ..Default::default() };
         self.ask_op(crate::Request::Sort(sim), state)
     }
     pub fn ask_undo_operation(&self, id: i64) -> Result<(), String> {
@@ -811,9 +893,9 @@ impl Engine {
         if o.undoes.is_some() || o.state == OpState::Undone {
             return Err(tr("Ce rangement est déjà annulé.").into());
         }
-        self.ask_op(crate::Request::UndoOperation(id), SortState { name: o.name, phase: Phase::Waiting, agent: true, undo: true, total: o.done, ..Default::default() })
+        self.ask_op(crate::Request::UndoOperation(id), SortState { name: o.name, kind: o.extra.kind, phase: Phase::Waiting, agent: true, undo: true, total: o.done, ..Default::default() })
     }
-    fn ask_op(&self, r: crate::Request, state: SortState) -> Result<(), String> {
+    pub(crate) fn ask_op(&self, r: crate::Request, state: SortState) -> Result<(), String> {
         if lock(&self.inner.sorts).state.as_ref().is_some_and(|s| matches!(s.phase, Phase::Running | Phase::Waiting)) {
             return Err(tr("Un rangement est déjà en cours, ou attend l'accord de l'utilisateur.").into());
         }
@@ -829,7 +911,7 @@ impl Engine {
         });
     }
 
-    fn begin(&self, op: Operation, work: impl FnOnce(&Inner, Operation) + Send + 'static) -> Result<i64, String> {
+    pub(crate) fn begin(&self, op: Operation, work: impl FnOnce(&Inner, Operation) + Send + 'static) -> Result<i64, String> {
         if self.importing() {
             return Err(tr("Un import est en cours : attends qu'il se termine.").into());
         }
@@ -841,7 +923,7 @@ impl Engine {
             let _ = t.join();
         }
         self.inner.sort_stop.store(false, Ordering::Relaxed);
-        s.state = Some(SortState { id: op.id, name: op.name.clone(), phase: Phase::Running, undo: op.undoes.is_some(), agent: op.agent, total: op.photos, ..Default::default() });
+        s.state = Some(SortState { id: op.id, name: op.name.clone(), phase: Phase::Running, undo: op.undoes.is_some(), kind: op.extra.kind, agent: op.agent, total: op.photos, ..Default::default() });
         self.inner.write().operations.insert(op.id, op.clone());
         let (i, id) = (self.inner.clone(), op.id);
         match std::thread::Builder::new().name("rangement".into()).spawn(move || work(&i, op)) {
@@ -854,7 +936,7 @@ impl Engine {
         }
         Ok(id)
     }
-    fn next_operation(&self) -> i64 {
+    pub(crate) fn next_operation(&self) -> i64 {
         self.inner.read().operations.keys().max().copied().unwrap_or(0) + 1
     }
 
@@ -865,14 +947,14 @@ impl Engine {
         }
         let photos = sim.lines.iter().filter(|l| l.dest.is_some() && l.status.goes()).map(|l| l.photos.len()).sum::<usize>();
         let marked: HashSet<PhotoId> = sim.lines.iter().filter(|l| l.dest.is_none() && l.status.goes()).flat_map(|l| l.chosen.iter().copied()).collect();
-        let op = Operation { id: self.next_operation(), at: date::now(), name: sim.name.clone(), agent, photos: if photos > 0 { photos } else { marked.len() }, ..Default::default() };
+        let op = Operation { id: self.next_operation(), at: date::now(), name: sim.name.clone(), agent, photos: if photos > 0 { photos } else { marked.len() }, extra: shelfcraft_core::operation::Extra { kind: sim.kind, ..Default::default() }, ..Default::default() };
         self.begin(op, move |i, op| {
             let _awake = i.sys.keep_awake();
             if i.options().xmp == XmpMode::Auto {
                 i.write_sidecars(true);
             }
             let (id, label) = (op.id, format!("{} ({})", op.name, tn!(op.photos, "{n} photo", "{n} photos")));
-            let mut run = Run { i, op, n: 0, group: 0, clash: sim.clash, fresh: BTreeSet::new(), last: Instant::now() };
+            let mut run = Run::new(i, op, sim.clash);
             let r = (|| {
                 run.swear(&[])?;
                 run.follow(&sim)?;
@@ -902,29 +984,42 @@ impl Engine {
             return Err(tr("Un rangement est déjà en cours.").into());
         }
         let files = self.operation_files(id)?;
+        let rewrites = self.operation_rewrites(id)?;
         {
             let lib = self.inner.read();
-            if let Some(v) = files.iter().flat_map(|f| [&f.from.0, &f.to.0]).find(|v| !lib.online(v)) {
+            let used = files.iter().flat_map(|f| [&f.from.0, &f.to.0]).filter(|v| *v != crate::dups::BIN).chain(rewrites.iter().map(|r| &r.at.0));
+            if let Some(v) = used.into_iter().find(|v| !lib.online(v)) {
                 return Err(tf!("Rebranche le disque « {nom} » pour annuler ce rangement.", nom = lib.volumes.get(v).map_or("?", |v| v.0.as_str())));
             }
         }
-        let op = Operation { id: self.next_operation(), at: date::now(), name: old.name.clone(), agent, undoes: Some(id), photos: old.done, ..Default::default() };
+        let op = Operation { id: self.next_operation(), at: date::now(), name: old.name.clone(), agent, undoes: Some(id), photos: old.done, extra: shelfcraft_core::operation::Extra { kind: old.extra.kind, ..Default::default() }, ..Default::default() };
         self.begin(op, move |i, op| {
             let _awake = i.sys.keep_awake();
-            let (old, files) = if old.state == OpState::Running {
+            let (old, files, rewrites) = if old.state == OpState::Running {
                 // Coupée net, et son disque n'était pas là à l'ouverture.
-                i.recover(old.clone(), files);
+                i.recover(old.clone(), files, rewrites);
                 i.save_now(Vec::new());
-                (i.read().operations.get(&id).cloned().unwrap_or(old), shelfcraft_catalog::op_files(id).unwrap_or_default())
+                (i.read().operations.get(&id).cloned().unwrap_or(old), shelfcraft_catalog::op_files(id).unwrap_or_default(), shelfcraft_catalog::rewrites(id).unwrap_or_default())
             } else {
-                (old, files)
+                (old, files, rewrites)
             };
             if i.options().xmp == XmpMode::Auto {
                 i.write_sidecars(true);
             }
-            let mut run = Run { i, op, n: 0, group: 0, clash: Clash::Number, fresh: BTreeSet::new(), last: Instant::now() };
+            let mut run = Run::new(i, op, Clash::Number);
             let r = (|| {
                 run.swear(&[])?;
+                match old.extra.kind {
+                    OpKind::Rotate | OpKind::Embed => {
+                        run.restore(&rewrites)?;
+                        return run.revert(&old, &[]);
+                    }
+                    OpKind::Trash => {
+                        run.untrash(&files)?;
+                        return run.revert(&old, &[]);
+                    }
+                    OpKind::Sort | OpKind::Rename => {}
+                }
                 let tasks = run.back(&files);
                 run.all(tasks)?;
                 let copies: Vec<OpFile> = files.into_iter().filter(|f| f.copy && f.done).collect();
@@ -974,7 +1069,7 @@ impl Run<'_> {
             let (Some(dest), Some(act)) = (&l.dest, &l.act) else { continue };
             let Some(f) = lib.folders.get(&l.folder) else { continue };
             let photos: Vec<&Photo> = l.photos.iter().filter_map(|p| lib.get(*p)).collect();
-            let t = Task { copy: matches!(**act, Act::Copy(_)), photos: photos.iter().map(|p| (Some(p.id), p.name.clone())).collect(), from: (f.volume.clone(), f.path.clone()), to: (dest.0.clone(), dest.1.clone()), stem: l.stem.clone(), new: dest.2.clone() };
+            let t = Task { copy: matches!(**act, Act::Copy(_)), photos: photos.iter().map(|p| (Some(p.id), p.name.clone())).collect(), from: (f.volume.clone(), f.path.clone()), to: (dest.0.clone(), dest.1.clone()), stem: l.stem.clone(), new: dest.2.clone(), half: false, late: false };
             // Ce qui a été montré doit être encore vrai.
             let same = |p: &&Photo| p.folder == l.folder && p.stem() == l.stem && lib.path(p).and_then(|d| std::fs::metadata(d).ok()).is_some_and(|m| m.len() == p.size && mtime(&m) == p.mtime);
             if photos.len() == l.photos.len() && photos.iter().all(same) {
@@ -985,15 +1080,23 @@ impl Run<'_> {
         }
         // Une photo copiée et déplacée : la copie d'abord, pendant qu'elle est encore là.
         out.sort_by_key(|t| !t.copy);
-        out
+        untangle(out, self.op.id)
     }
 
     /// Chaque photo repart d'où elle est maintenant vers où elle était.
     fn back(&self, files: &[OpFile]) -> Vec<Task> {
         let lib = self.i.read();
         let mut out: BTreeMap<(i64, String, String), Task> = BTreeMap::new();
-        for f in files.iter().filter(|f| f.done && !f.copy).rev() {
-            let Some(id) = f.photo else { continue };
+        // Une photo passée par un nom provisoire a deux lignes : la première dit d'où elle vient.
+        let mut first: BTreeMap<PhotoId, &OpFile> = BTreeMap::new();
+        for f in files.iter().filter(|f| f.done && !f.copy) {
+            if let Some(id) = f.photo {
+                first.entry(id).or_insert(f);
+            }
+        }
+        let mut list: Vec<(PhotoId, &OpFile)> = first.into_iter().collect();
+        list.sort_by_key(|f| std::cmp::Reverse(f.1.n));
+        for (id, f) in list {
             let known = lib.get(id).and_then(|p| Some(((lib.folders.get(&p.folder)?.volume.clone(), lib.folders.get(&p.folder)?.path.clone()), p.name.clone())));
             // Oubliée par la bibliothèque : là où l'opération l'avait mise.
             let (at, name) = known.clone().unwrap_or_else(|| ((f.to.0.clone(), split(&f.to.1).0.into()), split(&f.to.1).1.into()));
@@ -1002,11 +1105,11 @@ impl Run<'_> {
                 continue;
             }
             let stem = stem_of(&name).to_string();
-            let t = out.entry((f.group, join(&at.0, &at.1), stem.clone())).or_insert_with(|| Task { copy: false, photos: Vec::new(), from: at, to: (f.from.0.clone(), dir.into()), stem, new: stem_of(first).into() });
+            let t = out.entry((f.group, join(&at.0, &at.1), stem.clone())).or_insert_with(|| Task { copy: false, photos: Vec::new(), from: at, to: (f.from.0.clone(), dir.into()), stem, new: stem_of(first).into(), half: false, late: false });
             t.photos.push((known.map(|_| id), name));
         }
         let mut list: Vec<Task> = out.into_values().collect();
         list.iter_mut().for_each(|t| t.photos.reverse());
-        list
+        untangle(list, self.op.id)
     }
 }

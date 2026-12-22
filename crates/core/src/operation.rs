@@ -1,5 +1,5 @@
-//! Journal des rangements : ce qui a été déplacé, d'où et vers où. Écrit avant d'agir, il permet
-//! de tout annuler, même après une panne.
+//! Journal des opérations sur les fichiers : ce qui a été déplacé, réécrit ou jeté. Écrit avant
+//! d'agir, il permet de tout annuler, même après une panne.
 
 use crate::{CollectionId, Marks, PhotoId};
 use serde::{Deserialize, Serialize};
@@ -24,10 +24,33 @@ impl OpState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpKind {
+    /// Déplacer et copier.
+    #[default]
+    Sort,
+    Rename,
+    /// Orientation, dans le fichier ou dans le XMP.
+    Rotate,
+    /// Notes et mots-clés écrits dans le fichier.
+    Embed,
+    /// Doublons mis à la Corbeille.
+    Trash,
+}
+
+impl OpKind {
+    /// Change le contenu des fichiers, pas leur place.
+    pub fn rewrites(self) -> bool {
+        matches!(self, OpKind::Rotate | OpKind::Embed)
+    }
+}
+
 /// Ce qu'une opération a changé en plus des fichiers.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Extra {
+    pub kind: OpKind,
     /// Mots-clés et couleurs : avant et après.
     pub marks: Vec<(PhotoId, Marks, Marks)>,
     /// Photos ajoutées à des albums.
@@ -52,6 +75,26 @@ pub struct Operation {
     pub photos: usize,
     pub done: usize,
     pub extra: Extra,
+}
+
+/// Une photo réécrite par une opération.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rewrite {
+    pub op: i64,
+    pub n: i64,
+    pub photo: PhotoId,
+    /// Disque et chemin.
+    pub at: (String, String),
+    /// Empreintes BLAKE3 du fichier entier, avant et après.
+    pub before: String,
+    pub after: String,
+    /// Date de modification, gardée.
+    pub mtime: i64,
+    /// Ce qui rend le fichier d'avant à partir de celui d'après : position, longueur, octets.
+    pub back: Vec<(u64, u64, Vec<u8>)>,
+    /// Orientation d'avant et d'après, si elle change.
+    pub turn: Option<(u8, u8)>,
+    pub done: bool,
 }
 
 /// Un fichier d'une opération : une photo ou un XMP.
