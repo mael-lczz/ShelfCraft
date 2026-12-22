@@ -79,6 +79,17 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Agents IA** : un import demandé par un agent attend un clic. La touche Entrée ne suffit pas, l'utilisateur est peut-être en train de trier. Sans interface, l'import est refusé.
 - **Carte ou disque** : une carte a un dossier `DCIM`. Le lecteur SD d'un MacBook Pro se déclare interne : on regarde aussi si le volume est éjectable.
 
+## Organisation
+
+- **Collections et piles** : dans le catalogue seulement (migration 3). Aucun champ XMP commun à Lightroom et LightCraft n'existe pour elles. L'export JSON désigne les photos par disque, dossier et nom.
+- **Collection dynamique** : un filtre enregistré, évalué à l'affichage. Son nombre de photos se calcule une collection par image, pour ne jamais retenir l'interface.
+- **RAW + JPEG** : groupés à l'affichage d'après leur nom, sans rien écrire. Une pile faite à la main l'emporte.
+- **Pile fermée** : une note ne touche que la couverture, comme dans Lightroom.
+- **Comparaison et ensemble** : seule la photo active reçoit les notes, même si plusieurs sont choisies.
+- **Panneaux** : `egui_dock`, comme StoryCraft. La disposition est dans `disposition.json` ; abîmée ou d'une autre version, elle revient à celle par défaut. Masquer un côté garde de côté la disposition entière.
+- **Recherche partout** : tous les mots sont exigés, sans tenir compte des accents ni de la casse, chacun pouvant se trouver dans un champ différent.
+- **Agents IA** : ils créent et remplissent des collections, annulables ; en supprimer une demande un clic dans l'app.
+
 ## Performance
 
 - Rien de ce qui touche au disque ne passe par le fil de l'interface.
@@ -100,6 +111,8 @@ Mesures de la V0.1, 14 décembre 2026, MacBook Pro 14" M5 Pro, version optimisé
 Avec 100 000 photos fictives : ouverture en 0,4 s, 1,4 ms de calcul par image au défilement en médiane, 4,8 ms au pire (il faut rester sous 8,3 ms pour 120 Hz). Ce calcul ne compte pas l'affichage par la carte graphique.
 
 V0.2, 22 décembre 2026 : les deux versions mesurées à la suite, deux fois, sur les mêmes 1 000 RW2. Aucun écart au-delà des variations d'une mesure à l'autre (indexation : 1,02 à 1,15 s en V0.1, 1,06 à 1,19 s en V0.2 ; mémoire : 211 et 214 Mo).
+
+V0.3, 22 décembre 2026, face à la V0.2 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,10 à 1,14 s puis 1,08 à 1,10 s ; mémoire : 208 à 213 Mo puis 208 à 215 Mo). Avec 100 000 photos fictives : défilement 1,3 ms en médiane et 3,7 ms au pire ; comparaison 2,0 ms et 3,9 ms ; recherche partout 11 à 14 ms. Après un changement qui touche tout, comme empiler ou filtrer par mot-clé, une image isolée peut prendre jusqu'à 39 ms.
 
 ## Limites connues
 

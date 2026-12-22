@@ -6,7 +6,7 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.2.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.3.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
@@ -29,9 +29,12 @@ Automated tests compare the hash of the photos before and after operations.
 - **Folders in place**: add a folder and its subfolders follow. Changes made in the Finder or by another app show up by themselves.
 - **External disks**: recognized by their identifier, not their name. An unplugged disk keeps its photos, thumbnails and ratings on screen; pending XMP files are written when it comes back.
 - **Import**: cards and disks you plug in, with verified copies, optional subfolders and renaming (see below).
-- **Views**: grid, loupe with zoom, full screen, filmstrip, folders and info panels (histogram, capture settings, keywords).
+- **Views**: grid, loupe with zoom, side-by-side comparison with linked zoom, survey of several photos, full screen, filmstrip.
+- **Collections**: albums, sets, smart collections that fill themselves, quick collection (see below).
+- **Stacks**: a RAW and its JPEG of the same name are grouped; `⌘G` stacks the photos you choose.
+- **Panels**: move, stack, tab, collapse or detach them, with workspaces you can save.
 - **Keyboard culling**: Lightroom Classic shortcuts, customizable. Digits need no Shift on an AZERTY keyboard.
-- **Filters and sorting**: rating, flag, color, type, camera, lens, keyword, dates, name.
+- **Filters and sorting**: rating, flag, color, type, camera, lens, keyword, dates, and a search across everything: name, keywords, camera, lens, folder, collections.
 - **History**: ratings, flags, colors, rotations and keywords can be undone with ⌘Z, including those set by an AI agent.
 - Interface in French and English; dark, light or system theme.
 
@@ -45,15 +48,31 @@ The app starts in French. To switch: « Préférences… » (`⌘,`) › « Gén
 | `1` to `5`, `0` | stars, no stars |
 | `6` `7` `8` `9` | red, yellow, green, blue |
 | Caps Lock | while on, moves to the next photo after each rating |
-| `G` `E` `F` | grid, loupe, full screen |
+| `G` `E` `C` `N` `F` | grid, loupe, compare, survey, full screen |
+| Tab, `F7` `F8` | hide all panels, left ones, right ones |
+| `I` | info on the photo: set 1, set 2, none |
+| `B` | add to or remove from the quick collection |
+| `⌘G` `⇧⌘G` `S` | stack, unstack, expand or collapse |
 | Space, `Z` | open then zoom, 100% zoom |
 | `⌘[` `⌘]` | rotate |
 | `⌘K` | add keywords (`Place\|Paris` makes a hierarchy) |
-| `⌘F` | search by name |
+| `⌘F` | search everywhere (Escape takes you back) |
 | `⇧⌘I` | import photos |
 | `⌘Z` `⇧⌘Z` | undo, redo |
 
 The full list is in “Help › Keyboard shortcuts…”.
+
+## Organizing
+
+**Collections.** A photo can be in several collections; its file does not move. To fill one, drag photos onto its name, or right-click them. `Delete` removes a photo from the collection on screen, never from the disk. A smart collection gathers the photos that match its criteria, such as “5 stars, Lumix, since January”: it starts from the current filters. “File › Export collections…” saves them to a JSON file you can read on another Mac.
+
+**Stacks.** A collapsed stack shows its cover: rating it rates only that photo. Expand the stack to rate the others. To stop grouping RAW files with their JPEGs: “Photo › Stacks”.
+
+**Compare (`C`).** The select is on the left, the candidate on the right. `←` `→` change the candidate, `↑` makes it the select, `↓` swaps them. The framed photo gets the ratings.
+
+**Survey (`N`).** Every selected photo on screen. The cross removes one from the survey.
+
+**Panels.** Drag a panel by its tab to move it. Four workspaces are provided: Default, Culling, Organizing, Frames. The menu at the top right saves others and resets one you have rearranged.
 
 ## Importing from a card or a disk
 
@@ -178,6 +197,11 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 | `get_photos` | all metadata of a photo |
 | `view_photos` | see photos in low resolution |
 | `mark_photos` | rating, flag, color, keywords, rotation |
+| `list_collections` | collections, and the criteria of smart ones |
+| `edit_collection` | create or change an album, a set, a smart collection |
+| `fill_collection` | add photos to an album, or remove them |
+| `delete_collection` | suggest a deletion, which you accept or decline in the app |
+| `stack_photos` | stack, unstack, expand, collapse, choose the cover |
 | `save_metadata` | write pending XMP files |
 | `list_volumes` | cards and disks plugged in |
 | `read_volume` | content of a card or folder, before importing |

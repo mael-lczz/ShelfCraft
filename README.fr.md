@@ -6,7 +6,7 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.2.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.3.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
@@ -29,9 +29,12 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 - **Dossiers sur place** : ajoutez un dossier, ses sous-dossiers suivent. Les changements faits dans le Finder ou par une autre app apparaissent tout seuls.
 - **Disques externes** : reconnus par leur identifiant, pas par leur nom. Débranché, un disque garde ses photos, ses vignettes et ses notes à l'écran ; les XMP en attente sont écrits quand il revient.
 - **Import** : cartes et disques branchés, avec copie vérifiée, sous-dossiers et renommage facultatifs (voir plus bas).
-- **Vues** : grille, loupe avec zoom, plein écran, pellicule, panneaux des dossiers et des informations (histogramme, prise de vue, mots-clés).
+- **Vues** : grille, loupe avec zoom, comparaison de deux photos au zoom lié, ensemble de plusieurs photos, plein écran, pellicule.
+- **Collections** : albums, ensembles, collections dynamiques qui se remplissent seules, collection rapide (voir plus bas).
+- **Piles** : un RAW et son JPEG de même nom sont groupés ; `⌘G` empile les photos de votre choix.
+- **Panneaux** : à déplacer, empiler, mettre en onglets, replier ou détacher, avec des espaces de travail à enregistrer.
 - **Tri au clavier** : les raccourcis de Lightroom Classic, modifiables. Les chiffres marchent sans Maj sur un clavier AZERTY.
-- **Filtres et tris** : note, drapeau, couleur, type, boîtier, objectif, mot-clé, dates, nom.
+- **Filtres et tris** : note, drapeau, couleur, type, boîtier, objectif, mot-clé, dates, et recherche dans tout : nom, mots-clés, boîtier, objectif, dossier, collections.
 - **Historique** : les notes, drapeaux, couleurs, rotations et mots-clés s'annulent avec ⌘Z, y compris ceux posés par un agent IA.
 - Interface en français et en anglais, thème sombre, clair ou celui du système.
 
@@ -43,15 +46,31 @@ Les tests automatiques comparent l'empreinte des photos avant et après les opé
 | `1` à `5`, `0` | étoiles, aucune étoile |
 | `6` `7` `8` `9` | rouge, jaune, vert, bleu |
 | Verr. Maj | une fois enclenché, passe à la photo suivante après chaque note |
-| `G` `E` `F` | grille, loupe, plein écran |
+| `G` `E` `C` `N` `F` | grille, loupe, comparaison, ensemble, plein écran |
+| Tab, `F7` `F8` | masquer tous les panneaux, ceux de gauche, ceux de droite |
+| `I` | infos sur la photo : jeu 1, jeu 2, aucune |
+| `B` | ajouter à la collection rapide, ou retirer |
+| `⌘G` `⇧⌘G` `S` | empiler, défaire la pile, l'ouvrir ou la fermer |
 | Espace, `Z` | ouvrir puis zoomer, zoom 100 % |
 | `⌘[` `⌘]` | pivoter (sur AZERTY, les deux touches à droite du P) |
 | `⌘K` | ajouter des mots-clés (`Lieu\|Paris` crée une hiérarchie) |
-| `⌘F` | rechercher par nom |
+| `⌘F` | rechercher partout (Échap revient où vous étiez) |
 | `⇧⌘I` | importer des photos |
 | `⌘Z` `⇧⌘Z` | annuler, rétablir |
 
 La liste complète est dans « Aide › Raccourcis clavier… ».
+
+## Organiser
+
+**Collections.** Une photo peut être dans plusieurs collections ; son fichier ne bouge pas. Pour en remplir une, glissez des photos sur son nom, ou passez par le clic droit. `Suppr` retire une photo de la collection affichée, jamais du disque. Une collection dynamique réunit les photos qui remplissent ses critères, par exemple « 5 étoiles, Lumix, depuis janvier » : elle part des filtres en cours. « Fichier › Exporter les collections… » les enregistre dans un fichier JSON, à relire sur un autre Mac.
+
+**Piles.** Une pile fermée montre sa couverture : la noter ne note qu'elle. Ouvrez la pile pour noter les autres. Pour ne pas grouper les RAW et leurs JPEG : « Photo › Piles ».
+
+**Comparaison (`C`).** À gauche la sélection, à droite la candidate. `←` `→` changent la candidate, `↑` la garde comme sélection, `↓` échange les deux. La photo encadrée reçoit les notes.
+
+**Ensemble (`N`).** Toutes les photos choisies à l'écran. La croix en retire une de l'ensemble.
+
+**Panneaux.** Tirez un panneau par son onglet pour le déplacer. Quatre espaces sont fournis : Par défaut, Tri, Organisation, Cadres. Le menu en haut à droite en enregistre d'autres et rétablit celui que vous avez dérangé.
 
 ## Importer depuis une carte ou un disque
 
@@ -176,6 +195,11 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 | `get_photos` | toutes les métadonnées d'une photo |
 | `view_photos` | voir les photos en basse définition |
 | `mark_photos` | note, drapeau, couleur, mots-clés, rotation |
+| `list_collections` | collections et critères des dynamiques |
+| `edit_collection` | créer ou modifier un album, un ensemble, une collection dynamique |
+| `fill_collection` | ajouter des photos à un album, ou les en retirer |
+| `delete_collection` | proposer une suppression, que vous acceptez ou refusez dans l'app |
+| `stack_photos` | empiler, défaire, ouvrir, fermer, choisir la couverture |
 | `save_metadata` | écrire les XMP en attente |
 | `list_volumes` | cartes et disques branchés |
 | `read_volume` | contenu d'une carte ou d'un dossier, avant l'import |

@@ -1,5 +1,18 @@
 # Versions
 
+## 0.3.0, décembre 2026
+
+Comparer, regrouper et retrouver.
+
+- Comparaison de deux photos au zoom lié (`C`), ensemble de plusieurs photos (`N`).
+- Collections, ensembles, collections dynamiques et collection rapide (`B`), avec export et import en JSON.
+- Piles : RAW et JPEG groupés d'office, piles à la main (`⌘G`), couverture au choix.
+- Recherche partout (`⌘F`) : nom, mots-clés, boîtier, objectif, dossier, collections.
+- Panneaux à déplacer, mettre en onglets, replier ou détacher ; espaces de travail à enregistrer.
+- Infos sur la photo en deux jeux (`I`) et panneau des métadonnées à composer.
+- `Tab` masque et rend tous les panneaux.
+- Agents IA : collections, piles et recherche partout.
+
 ## 0.2.0, décembre 2026
 
 Importer depuis les cartes et les disques.
