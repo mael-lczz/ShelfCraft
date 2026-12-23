@@ -35,8 +35,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy --workspace --all-targets --locked --keep-going
       - name: Tests of the shared code
-        run: cargo test --locked -p shelfcraft-core -p shelfcraft-media -p shelfcraft-catalog -p shelfcraft-frames
+        run: cargo test --locked --no-fail-fast -p shelfcraft-core -p shelfcraft-media -p shelfcraft-catalog -p shelfcraft-frames
       # Real disks and files: the reference system is macOS, Linux follows it.
       - name: Tests of the engine
         if: runner.os != 'Windows'
-        run: cargo test --locked -p shelfcraft-engine
+        run: cargo test --locked --no-fail-fast -p shelfcraft-engine

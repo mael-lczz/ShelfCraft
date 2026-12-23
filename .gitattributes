@@ -1,0 +1,2 @@
+# Mêmes fins de ligne partout : un test relit le code, et Windows les changerait.
+* text=auto eol=lf

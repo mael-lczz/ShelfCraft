@@ -8,12 +8,12 @@ Rapide avec 100 000 photos, et solide quand tout s'arrête.
 
 | Image la plus longue (cible : 8,3 ms) | 0.7 | 0.8 |
 |---|---|---|
-| Défilement | 8,3 ms | 1,4 ms |
-| Changer un filtre | 32 ms | 1,9 ms |
+| Défilement | 8,3 ms | 2,1 ms |
+| Changer un filtre | 32 ms | 3,3 ms |
 | Changer de dossier | 32 ms | 1,3 ms |
 | Changer le tri | 38 ms | 1,5 ms |
 | Noter en avançant | 38 ms | 7,9 ms |
-| Tout sélectionner, puis à chaque image | 48 ms | 0,7 ms |
+| Tout sélectionner, puis à chaque image | 48 ms | 1,2 ms |
 | Noter 100 000 photos | 88 ms, puis 48 ms par image | 23 ms, une fois |
 | Pendant l'indexation | 958 images en retard | aucune (sur 9 000 photos) |
 

@@ -456,12 +456,12 @@ With 100,000 real photos (RAW, JPEG, HEIC):
 | Measure | Result | Target |
 |---|---|---|
 | Opening the app | 0.3 s | < 1 s |
-| Scrolling, computing per frame | 0.5 ms, 1.4 ms at worst | < 8.3 ms (120 Hz) |
-| Filtering, sorting, changing folder | 2 ms at worst | < 8.3 ms |
+| Scrolling, computing per frame | 0.5 ms, 2.1 ms at worst | < 8.3 ms (120 Hz) |
+| Filtering, sorting, changing folder | 3.3 ms at worst | < 8.3 ms |
 | Rating 100,000 photos at once | one 23 ms frame | < 8.3 ms |
 | Memory in the grid, then in loupe | 0.65 GB, then 2.2 GB | |
 
-To repeat these measurements, `cargo xtask library <photos> <folder> 100000` builds the library. On an APFS disk it only takes a few gigabytes.
+Scrolling at full speed can still drop a frame now and then (15 to 19 ms). To repeat these measurements, `cargo xtask library <photos> <folder> 100000` builds the library. On an APFS disk it only takes a few gigabytes.
 
 ## Code
 

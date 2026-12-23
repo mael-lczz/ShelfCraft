@@ -454,12 +454,12 @@ Avec 100 000 vraies photos (RAW, JPEG, HEIC) :
 | Mesure | Résultat | Cible |
 |---|---|---|
 | Ouverture de l'app | 0,3 s | < 1 s |
-| Défilement, calcul par image | 0,5 ms, 1,4 ms au pire | < 8,3 ms (120 Hz) |
-| Filtrer, trier, changer de dossier | 2 ms au pire | < 8,3 ms |
+| Défilement, calcul par image | 0,5 ms, 2,1 ms au pire | < 8,3 ms (120 Hz) |
+| Filtrer, trier, changer de dossier | 3,3 ms au pire | < 8,3 ms |
 | Noter 100 000 photos d'un coup | une image de 23 ms | < 8,3 ms |
 | Mémoire dans la grille, puis en loupe | 0,65 Go, puis 2,2 Go | |
 
-Pour refaire ces mesures, `cargo xtask library <photos> <dossier> 100000` fabrique la bibliothèque. Sur un disque APFS, elle ne prend que quelques gigaoctets.
+Un défilement lancé à toute vitesse peut encore perdre une image de temps en temps (15 à 19 ms). Pour refaire ces mesures, `cargo xtask library <photos> <dossier> 100000` fabrique la bibliothèque. Sur un disque APFS, elle ne prend que quelques gigaoctets.
 
 ## Code
 
