@@ -175,6 +175,7 @@ impl App {
                         }
                     }
                     self.progress(ui);
+                    self.agent_news(ui);
                 });
             });
         });
@@ -204,6 +205,15 @@ impl App {
             let k = s.bytes_done as f32 / s.bytes.max(1) as f32;
             crate::import::progress_bar(ui, k, tr("Import"));
             faint(ui, &if s.mode == ImportMode::Copy { tf!("Import : {n} sur {total}", n = s.done, total = s.total) } else { tr("Import…").into() });
+            return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let d = self.engine.duplicates_state();
+        if d.phase == Some(shelfcraft_engine::Phase::Running) && self.twins.is_none() {
+            if self.icon_button(ui, "x", 11.0, false, tr("Arrêter la recherche")).clicked() {
+                self.engine.stop_duplicates();
+            }
+            crate::import::progress_bar(ui, d.done as f32 / d.total.max(1) as f32, tr("Doublons"));
+            faint(ui, &tf!("Doublons : {n} sur {total}", n = d.done, total = d.total));
             return ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(p) = self.engine.progress() {
@@ -240,6 +250,10 @@ impl App {
         }
         if missing > 0 && self.row(ui, 0, "sh-missing", tr("Photos manquantes"), Some(missing), self.scope == Scope::Missing, None, false).clicked() {
             self.look_at(Scope::Missing);
+        }
+        if let Scope::List(title, l) = &self.scope {
+            let (title, n) = (title.clone(), l.len());
+            self.row(ui, 0, "sh-agent", &title, Some(n), true, None, false);
         }
         self.recent_imports(ui);
         let tree = self.tree();

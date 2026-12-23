@@ -51,7 +51,12 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "search_photos", "get_photos", "view_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "list_volumes", "read_volume", "import_photos", "import_status", "list_rule_sets", "save_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "simulate_rename", "rotate_files", "find_duplicates", "resolve_duplicates", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "make_frames", "frames_status", "undo"], "liste relue à la main : tout ce qui touche aux fichiers demande un accord");
+    assert_eq!(names, ["get_library", "get_statistics", "search_photos", "get_photos", "view_photos", "contact_sheet", "get_selection", "show_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "add_folder", "remove_folder", "relocate_folder", "refresh_folders", "forget_missing", "list_volumes", "read_volume", "import_photos", "import_status", "eject_volume", "list_rule_sets", "save_rule_set", "delete_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "simulate_rename", "rotate_files", "write_notes_to_files", "find_duplicates", "resolve_duplicates", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "delete_frame_preset", "make_frames", "frames_status", "get_preferences", "set_preferences", "list_activity", "undo_action", "stop_action", "undo"], "liste relue à la main : tout ce qui touche aux fichiers demande un accord");
+    // Un outil qui modifie quelque chose n'est jamais permis en lecture seule, et l'inverse.
+    for t in list["result"]["tools"].as_array().unwrap() {
+        let read = t["annotations"]["readOnlyHint"] == true;
+        assert_eq!(tools::needs(t["name"].as_str().unwrap()) == Access::Read, read, "{}", t["name"]);
+    }
 
     let lib = &call(&mut s, "get_library", json!({})).unwrap()[0];
     assert_eq!(lib["photos"], 4);
@@ -62,6 +67,29 @@ fn par_le_canal_de_l_app() {
     let all = &call(&mut s, "search_photos", json!({"sort": "name", "limit": 3})).unwrap()[0];
     assert_eq!((all["total"].as_u64(), all["next_offset"].as_u64()), (Some(4), Some(3)));
     let ids: Vec<Value> = all["photos"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+
+    // Voir beaucoup de photos d'un coup, compter, et lire par adresse.
+    let v = call(&mut s, "contact_sheet", json!({"photo_ids": ids, "columns": 2})).unwrap();
+    assert_eq!((v[0]["rows"].clone(), v[1]["type"].as_str()), (json!([[ids[0], ids[1]], [ids[2]]]), Some("image")));
+    let many: Vec<Value> = (0..31).map(|_| ids[0].clone()).collect();
+    assert!(call(&mut s, "contact_sheet", json!({"photo_ids": many})).unwrap_err().contains("30"));
+    assert!(call(&mut s, "view_photos", json!({"photo_ids": many})).unwrap_err().contains("12"));
+    assert!(call(&mut s, "view_photos", json!({"photo_ids": many[..5], "size": 1600})).unwrap_err().contains('4'));
+    let stats = &call(&mut s, "get_statistics", json!({})).unwrap()[0];
+    assert_eq!((stats["photos"].as_u64(), stats["by_kind"]["jpeg"].as_u64(), stats["by_rating"]["0"].as_u64()), (Some(4), Some(4), Some(4)), "{stats}");
+    let mut ask = |m: &str, p: Value| s.message(json!({"jsonrpc": "2.0", "id": 5, "method": m, "params": p})).unwrap();
+    for r in ask("resources/list", json!({}))["result"]["resources"].as_array().unwrap() {
+        let v = ask("resources/read", json!({"uri": r["uri"]}));
+        let text = v["result"]["contents"][0]["text"].as_str().unwrap_or_else(|| panic!("{v}"));
+        assert!(serde_json::from_str::<Value>(text).unwrap().is_object());
+    }
+    assert!(ask("resources/read", json!({"uri": "file:///etc/passwd"}))["error"].is_object());
+    for p in ask("prompts/list", json!({}))["result"]["prompts"].as_array().unwrap() {
+        let v = ask("prompts/get", json!({"name": p["name"], "arguments": {"client": "Mairie"}}));
+        let text = v["result"]["messages"][0]["content"]["text"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        assert!(text.lines().count() > 3 && !text.contains("{dossier}"), "{text}");
+    }
+    assert!(ask("prompts/get", json!({"name": "client_selection"}))["error"].is_object(), "client est obligatoire");
 
     // Travail de masse : simuler, chercher, proposer ; rien ne bouge sans accord.
     let sim = &call(&mut s, "simulate_rename", json!({"photo_ids": ids, "template": "Mer-{counter:2}", "first": 5})).unwrap()[0];
@@ -148,7 +176,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(engine.library().get(ids[0].as_i64().unwrap()).unwrap().marks.rating, 2);
     let r = s.message(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_photos", "arguments": {}}})).unwrap();
     assert!(r["error"].is_object());
-    assert!(tools::call(&engine, "delete_photos", &json!({})).is_err());
+    assert!(tools::call(&engine, &Default::default(), "delete_photos", &json!({})).is_err());
 
     // Collections, recherche partout et piles.
     let id = |v: &Value| v["id"].as_i64().unwrap();
@@ -279,9 +307,76 @@ fn par_le_canal_de_l_app() {
     wait(&mut s);
     assert!(!dir.join("Photos/Choix").exists() && dest.join("Mer-01.jpg").exists());
 
+    droits_et_activite(&mut s, &engine, &ids, &dir);
     engine.save_metadata_now();
     assert_eq!(state(), before, "les photos n'ont pas changé d'un octet");
     drop(door);
     drop(engine);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Niveaux de permission, journal d'activité, annulation d'une action au milieu des autres.
+fn droits_et_activite(s: &mut Server, engine: &Arc<Engine>, ids: &[Value], dir: &std::path::Path) {
+    let level = |a: Access| engine.configure(Options { access: a, ..Options::from(&Settings::default()) });
+    let rating = |k: usize| engine.library().get(ids[k].as_i64().unwrap()).unwrap().marks.rating;
+    s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "claude-code"}}})).unwrap();
+    engine.can_confirm(true);
+    level(Access::Read);
+    let before = engine.acts().len();
+    for (t, a) in [("mark_photos", json!({"photo_ids": [ids[0]], "rating": 1})), ("rotate_files", json!({"photo_ids": [ids[0]], "turn": "left"})), ("undo", json!({}))] {
+        assert!(call(s, t, a).unwrap_err().starts_with("permission_denied"), "{t}");
+    }
+    call(s, "search_photos", json!({})).unwrap();
+    assert_eq!(engine.acts().len(), before, "un refus et une lecture ne s'inscrivent pas");
+    level(Access::Marks);
+    let pair = json!([{"keep": ids[0], "remove": [ids[1]]}]);
+    for (t, a) in [("rotate_files", json!({"photo_ids": [ids[0]], "turn": "left"})), ("resolve_duplicates", json!({"groups": pair, "action": "trash"})), ("make_frames", json!({"photo_ids": [ids[0]], "folder": dir}))] {
+        assert!(call(s, t, a).unwrap_err().contains("permission_denied"), "{t}");
+    }
+    let first = rating(0);
+    call(s, "mark_photos", json!({"photo_ids": [ids[0], ids[1]], "rating": 5})).unwrap();
+    call(s, "mark_photos", json!({"photo_ids": [ids[0]], "add_keywords": ["après"]})).unwrap();
+    engine.mark(&[ids[1].as_i64().unwrap()], &shelfcraft_engine::Change::Rating(3), false);
+    let list = call(s, "list_activity", json!({"mine": true, "limit": 2})).unwrap().remove(0);
+    let act = &list["actions"][1];
+    assert_eq!((act["agent"].as_str(), act["photos"].as_u64(), act["can_undo"].as_str(), act["tool"].as_str()), (Some("Claude Code"), Some(2), Some("yes"), Some("mark_photos")), "{list}");
+    // L'avant-dernière action s'annule seule : la suivante et la note de l'utilisateur restent.
+    let undo = json!({"action_id": act["action_id"]});
+    call(s, "undo_action", undo.clone()).unwrap();
+    assert_eq!((rating(0), rating(1)), (first, 3));
+    assert!(engine.library().get(ids[0].as_i64().unwrap()).unwrap().marks.keywords.contains(&"après".to_string()));
+    assert!(call(s, "undo_action", undo.clone()).is_err(), "déjà annulée");
+    engine.undo();
+    assert_eq!(rating(0), 5, "annuler une annulation la défait");
+    call(s, "undo_action", undo).unwrap();
+    // Un album où l'on a ajouté des photos depuis ne disparaît pas sans le dire.
+    let album = call(s, "edit_collection", json!({"name": "Provisoire"})).unwrap()[0]["id"].clone();
+    let made = engine.acts().last().unwrap().id;
+    call(s, "fill_collection", json!({"collection_id": album, "photo_ids": [ids[2]]})).unwrap();
+    let filled = engine.acts().last().unwrap().id;
+    assert!(call(s, "undo_action", json!({"action_id": made})).is_err());
+    call(s, "undo_action", json!({"action_id": filled})).unwrap();
+    call(s, "undo_action", json!({"action_id": made})).unwrap();
+    assert!(engine.library().collection(album.as_i64().unwrap()).is_none());
+    // Demandes simples : rien sans accord, et la réponse se lit dans l'activité.
+    let other = dir.join("Autre");
+    std::fs::create_dir_all(&other).unwrap();
+    call(s, "add_folder", json!({"path": other})).unwrap();
+    let status = |s: &mut Server| call(s, "list_activity", json!({"limit": 1})).unwrap()[0]["actions"][0]["status"].as_str().unwrap().to_string();
+    assert_eq!(status(s), "waiting_for_user");
+    let (r, a) = engine.asked().pop().unwrap();
+    engine.settle(a, ActState::Refused);
+    assert_eq!(status(s), "refused_by_user");
+    assert_eq!(engine.library().sources.iter().filter(|s| s.active).count(), 1);
+    engine.accept(&r, a).unwrap();
+    assert_eq!((status(s).as_str(), engine.library().sources.iter().filter(|s| s.active).count()), ("done", 2));
+    assert!(call(s, "forget_missing", json!({"photo_ids": [ids[0]]})).is_err(), "elle n'est pas manquante");
+    assert!(call(s, "write_notes_to_files", json!({"photo_ids": [ids[0]]})).unwrap_err().contains("permission_denied"));
+    level(Access::Full);
+    assert!(call(s, "write_notes_to_files", json!({"photo_ids": [ids[0]]})).is_err(), "aucun type activé");
+    assert!(call(s, "set_preferences", json!({"agent_access": "full"})).is_err(), "un agent ne change pas ses droits");
+    assert_eq!(call(s, "get_preferences", json!({})).unwrap()[0]["agent_access"], "full");
+    // Le journal survit à la fermeture : il est dans le catalogue.
+    engine.flush();
+    engine.can_confirm(false);
 }

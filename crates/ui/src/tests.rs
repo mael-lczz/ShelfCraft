@@ -1573,3 +1573,171 @@ fn captures_masse() {
     }
     i18n::set_ui(Lang::FR);
 }
+
+// --- V0.7 : agents ---------------------------------------------------------------------------------
+
+/// Un appel d'outil, comme s'il venait d'un agent connecté.
+fn tool(h: &H, session: &str, name: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let who = shelfcraft_engine::Who { name: "Claude".into(), session: session.into() };
+    let e = h.state().engine.clone();
+    shelfcraft_mcp::tools::call(&e, &who, name, &args).map(|r| match &r[0] {
+        shelfcraft_mcp::Content::Json(v) => v.clone(),
+        shelfcraft_mcp::Content::Jpeg(_) => serde_json::Value::Null,
+    })
+}
+
+#[test]
+fn confiance_et_annulation_d_un_bloc() {
+    use serde_json::json;
+    let mut h = harness("confiance", 4);
+    let before = tree(&h);
+    let ids = h.state().photos.clone();
+    let e = h.state().engine.clone();
+    tool(&h, "un", "mark_photos", json!({"photo_ids": ids, "rating": 4})).unwrap();
+    tool(&h, "un", "rotate_files", json!({"photo_ids": [ids[0]], "turn": "right"})).unwrap();
+    h.run_steps(4);
+    h.get_by_label("Claude demande ton accord");
+    // Cocher puis refuser ne vaut pas confiance.
+    press(&mut h, "Faire confiance à Claude pour cette session");
+    press(&mut h, "Refuser");
+    assert!(!e.trusts("un"));
+    assert_eq!(e.acts().last().unwrap().state, ActState::Refused);
+    tool(&h, "un", "rotate_files", json!({"photo_ids": [ids[0]], "turn": "right"})).unwrap();
+    h.run_steps(4);
+    press(&mut h, "Faire confiance à Claude pour cette session");
+    press(&mut h, "Modifier 1 fichier");
+    worked(&mut h);
+    assert!(e.trusts("un") && !e.trusts("deux"));
+    // La suite se fait sans question, pour cette connexion seulement.
+    let sim = tool(&h, "un", "simulate_rename", json!({"photo_ids": ids, "template": "Mer-{counter}"})).unwrap();
+    tool(&h, "un", "apply_simulation", json!({"simulation_id": sim["simulation_id"]})).unwrap();
+    h.run_steps(4);
+    assert!(h.state().dialogs.is_empty());
+    worked(&mut h);
+    assert!(names(&h).iter().all(|n| n.starts_with("Mer-")), "{:?}", names(&h));
+    tool(&h, "deux", "rotate_files", json!({"photo_ids": [ids[1]], "turn": "left"})).unwrap();
+    h.run_steps(4);
+    assert_eq!(h.state().dialogs.len(), 1, "une autre connexion demande toujours");
+    press(&mut h, "Refuser");
+    // L'utilisateur change une note, puis annule tout ce que l'agent a fait.
+    e.mark(&[ids[3]], &shelfcraft_engine::Change::Rating(1), false);
+    run(&mut h, Cmd::Pane(crate::docks::Pane::Activity));
+    settle(&mut h);
+    shot(&mut h, "v7-activite-test");
+    press(&mut h, "Tout annuler");
+    shot(&mut h, "v7-tout-annuler-test");
+    press_last(&mut h, "Tout annuler");
+    let t = Instant::now();
+    while e.operations().iter().any(|o| o.undoes.is_none() && o.state != OpState::Undone) {
+        assert!(t.elapsed() < Duration::from_secs(30));
+        settle(&mut h);
+    }
+    settle(&mut h);
+    e.save_metadata_now();
+    assert_eq!((marks(&h, ids[0]).rating, marks(&h, ids[3]).rating), (0, 1), "la note de l'utilisateur reste");
+    assert_eq!(photos(&h.dir.join("Photos")), before.into_iter().filter(|f| f.0.extension().is_none_or(|x| x != "xmp")).collect::<Vec<_>>(), "fichiers rendus à l'octet près");
+}
+
+/// Le dernier élément de ce nom : celui de la fenêtre au-dessus.
+fn press_last(h: &mut H, label: &str) {
+    let at = h.query_all_by_label(label).last().unwrap().rect().center();
+    click(h, at, Modifiers::NONE);
+}
+
+#[test]
+fn agent_montre_regle_et_lit_la_selection() {
+    use serde_json::json;
+    let mut h = harness("montre", 5);
+    let ids = h.state().photos.clone();
+    tool(&h, "s", "show_photos", json!({"photo_ids": [ids[1], ids[3]], "title": "Les plus nettes"})).unwrap();
+    h.run_steps(4);
+    assert_eq!((h.state().photos.len(), h.state().selected.len(), h.state().dialogs.len()), (2, 2, 0));
+    h.get_by_label("Les plus nettes");
+    // L'outil attend la réponse de l'interface : il est appelé d'un autre fil.
+    let e = h.state().engine.clone();
+    let t = std::thread::spawn(move || e.view());
+    while !t.is_finished() {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let v = t.join().unwrap().unwrap();
+    assert_eq!((v.selected, v.place.as_str(), v.mode), (vec![ids[1], ids[3]], "Les plus nettes", "grid"));
+    tool(&h, "s", "show_photos", json!({"photo_ids": [ids[0], ids[2]], "view": "compare"})).unwrap();
+    h.run_steps(4);
+    assert_eq!(h.state().mode, Mode::Compare);
+    run(&mut h, Cmd::Grid);
+    tool(&h, "s", "set_preferences", json!({"sort": "name", "descending": true, "theme": "light", "thumbnail_size": 250})).unwrap();
+    h.run_steps(4);
+    let s = Settings::load();
+    assert_eq!((s.sort, s.theme, s.thumb), (Sort { key: SortKey::Name, descending: true }, Theme::Light, 250.0));
+    // Niveau « lecture seule », choisi dans les préférences.
+    h.state_mut().open_settings(Page::Agents);
+    h.run_steps(3);
+    press(&mut h, "Lecture seule");
+    assert_eq!(Settings::load().agent_access, Access::Read);
+    assert!(tool(&h, "s", "mark_photos", json!({"photo_ids": ids, "rating": 5})).unwrap_err().starts_with("permission_denied"));
+    key(&mut h, Key::Escape);
+    h.state_mut().settings.agent_access = Access::Full;
+    h.state_mut().keep_settings();
+    // Un dossier proposé : Entrée ne suffit pas.
+    let other = h.dir.join("Autre");
+    std::fs::create_dir_all(&other).unwrap();
+    tool(&h, "s", "add_folder", json!({"path": other})).unwrap();
+    h.run_steps(4);
+    key(&mut h, Key::Enter);
+    assert_eq!((h.state().dialogs.len(), h.state().engine.library().sources.len()), (1, 1));
+    press(&mut h, "Ajouter");
+    assert_eq!(h.state().engine.library().sources.len(), 2);
+    assert_eq!(h.state().engine.acts().last().unwrap().state, ActState::Done);
+    crate::theme::choose(&h.ctx.clone(), Theme::Dark);
+}
+
+/// Écrans de la V0.7, dans les deux thèmes et les deux langues.
+#[test]
+fn captures_agents() {
+    use serde_json::json;
+    let Some(photos) = std::env::var_os("SHELFCRAFT_PHOTOS").map(PathBuf::from) else { return };
+    let mut h = harness("captures7", 0);
+    let photos = borrowed(&h, &photos);
+    h.state_mut().add_folders(std::slice::from_ref(&photos));
+    settle(&mut h);
+    let ids = h.state().photos.clone();
+    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        h.state_mut().settings.theme = theme;
+        let ctx = h.ctx.clone();
+        crate::theme::choose(&ctx, theme);
+        let s = format!("s{tag}");
+        tool(&h, &s, "contact_sheet", json!({"photo_ids": ids})).unwrap();
+        if let Ok(dir) = std::env::var("SHELFCRAFT_SHOTS") {
+            std::fs::write(format!("{dir}/v7-planche.jpg"), h.state().engine.contact_sheet(&ids, 3, 256).unwrap().0).unwrap();
+        }
+        tool(&h, &s, "mark_photos", json!({"photo_ids": ids[..2], "rating": 5, "flag": "pick"})).unwrap();
+        tool(&h, &s, "mark_photos", json!({"photo_ids": [ids[2]], "add_keywords": ["Lieu|Besançon", "ciel"]})).unwrap();
+        let _ = tool(&h, &s, "edit_collection", json!({"name": format!("Sélection {lang}")}));
+        let _ = tool(&h, &s, "forget_missing", json!({"photo_ids": [ids[0]]}));
+        tool(&h, &s, "rotate_files", json!({"photo_ids": ids, "turn": "right"})).unwrap();
+        h.run_steps(4);
+        h.state_mut().trust = true;
+        h.run_steps(3);
+        shot(&mut h, &format!("v7-accord{tag}"));
+        press(&mut h, if lang == "fr" { "Refuser" } else { "Decline" });
+        tool(&h, &s, "add_folder", json!({"path": h.dir})).unwrap();
+        h.run_steps(4);
+        shot(&mut h, &format!("v7-dossier{tag}"));
+        press(&mut h, if lang == "fr" { "Refuser" } else { "Decline" });
+        h.state().engine.trust(&s, true);
+        if !h.state().pane_open(crate::docks::Pane::Activity) {
+            run(&mut h, Cmd::Pane(crate::docks::Pane::Activity));
+        }
+        tool(&h, &s, "show_photos", json!({"photo_ids": ids[..3], "title": if lang == "fr" { "Les plus nettes" } else { "The sharpest ones" }})).unwrap();
+        settle(&mut h);
+        shot(&mut h, &format!("v7-activite{tag}"));
+        h.state_mut().look_at(Scope::All);
+        h.state_mut().open_settings(Page::Agents);
+        h.run_steps(4);
+        shot(&mut h, &format!("v7-pref{tag}"));
+        key(&mut h, Key::Escape);
+    }
+    i18n::set_ui(Lang::FR);
+}

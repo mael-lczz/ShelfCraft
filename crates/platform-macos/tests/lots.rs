@@ -38,7 +38,7 @@ fn vrai_mac() {
     for p in &all {
         std::fs::copy(p, photos.join(p.file_name().unwrap())).unwrap();
     }
-    let e = Engine::open(Arc::new(Mac), Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000 }, || {}).map_err(|e| e.to_string()).unwrap();
+    let e = Engine::open(Arc::new(Mac), Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full }, || {}).map_err(|e| e.to_string()).unwrap();
     let wait = |what: &str, ok: &dyn Fn() -> bool| {
         let t = Instant::now();
         while !ok() {

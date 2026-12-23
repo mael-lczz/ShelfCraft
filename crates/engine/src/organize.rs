@@ -23,6 +23,19 @@ pub enum Request {
     Rewrite(Arc<crate::RewritePlan>),
     /// Mettre des doublons à la Corbeille.
     Trash(Box<crate::TrashJob>),
+    /// Suivre un dossier, ou ne plus le suivre.
+    AddFolder(std::path::PathBuf),
+    RemoveFolder(i64),
+    /// Ce dossier a été déplacé : le voici.
+    Locate(FolderId, std::path::PathBuf),
+    Forget(Vec<PhotoId>),
+    /// Supprimer un jeu de règles, un préréglage de cadre.
+    DropRules(String),
+    DropFrame(String),
+    Eject(String),
+    /// Montrer des photos, changer une préférence : fait tout de suite, sans question.
+    Show(crate::Show),
+    Prefs(Box<crate::Prefs>),
 }
 
 /// Groupe d'une photo à l'écran : ses photos dans l'ordre, et s'il est ouvert.
@@ -273,7 +286,7 @@ impl Engine {
     /// Exécute une étape et la garde dans l'historique.
     fn push(&self, label: String, agent: bool, a: Action) {
         self.apply(&a, false);
-        lock(&self.inner.history).push(label, agent, a);
+        self.inner.record(label, agent, a);
     }
 
     pub(crate) fn put_collections(&self, list: &[(CollectionId, Option<Kept>, Option<Kept>)], back: bool) {
@@ -321,25 +334,6 @@ impl Engine {
         w.extend(lib.stacks.values().filter(|s| s.photos.iter().any(|p| ids.contains(p))).cloned().map(Write::Stack));
         drop(lib);
         self.inner.save(w);
-    }
-
-    // --- Demandes des agents ---
-
-    pub fn ask_user(&self, r: Request) -> Result<(), String> {
-        if !self.inner.confirm.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(tr("Cette action demande l'accord de l'utilisateur : ouvre l'app ShelfCraft.").into());
-        }
-        let mut list = lock(&self.inner.requests);
-        if !list.contains(&r) {
-            list.push(r);
-        }
-        drop(list);
-        (self.inner.wake)();
-        Ok(())
-    }
-    /// Demandes à soumettre à l'utilisateur, à prendre une fois.
-    pub fn requests(&self) -> Vec<Request> {
-        std::mem::take(&mut *lock(&self.inner.requests))
     }
 
     // --- Échange ---

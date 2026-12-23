@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Version du format. Chaque ajout : une étape dans `MIGRATIONS`.
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
-const MIGRATIONS: [&str; 5] = ["
+const MIGRATIONS: [&str; 6] = ["
 CREATE TABLE volumes(uuid TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE sources(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, active INTEGER NOT NULL);
 CREATE TABLE folders(id INTEGER PRIMARY KEY, volume TEXT NOT NULL, path TEXT NOT NULL, UNIQUE(volume, path));
@@ -44,7 +44,13 @@ CREATE TABLE rewrites(op INTEGER NOT NULL, n INTEGER NOT NULL, photo INTEGER NOT
   before TEXT NOT NULL, after TEXT NOT NULL, mtime INTEGER NOT NULL, back BLOB NOT NULL, turn_from INTEGER, turn_to INTEGER,
   done INTEGER NOT NULL, PRIMARY KEY(op, n)) WITHOUT ROWID;
 CREATE TABLE looks(photo INTEGER PRIMARY KEY, print INTEGER NOT NULL, turn INTEGER NOT NULL, full BLOB, look BLOB);
+", "
+CREATE TABLE agent_acts(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL, tool TEXT NOT NULL,
+  label TEXT NOT NULL, photos TEXT NOT NULL, count INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, op INTEGER);
 "];
+
+/// Actions d'agents gardées ; les plus anciennes sont oubliées.
+pub const ACTS: usize = 2000;
 
 /// Ce que l'analyse des doublons sait d'une photo.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +125,7 @@ pub struct Loaded {
     pub members: Vec<(CollectionId, PhotoId)>,
     pub stacks: Vec<Stack>,
     pub operations: Vec<Operation>,
+    pub acts: Vec<AgentAct>,
 }
 
 pub type Imported = (i64, Option<PhotoId>, u64);
@@ -143,6 +150,7 @@ pub enum Write {
     OpFiles(Vec<OpFile>),
     Rewrites(Vec<Rewrite>),
     Looks(Vec<Look>),
+    Act(Box<AgentAct>),
 }
 
 pub struct Db {
@@ -298,6 +306,24 @@ impl Db {
             })
         })? {
             out.operations.push(r?);
+        }
+        let mut q = self.c.prepare("SELECT id, at, agent, session, tool, label, photos, count, state, error, op FROM agent_acts ORDER BY id")?;
+        for r in q.query_map([], |r| {
+            Ok(AgentAct {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                agent: r.get(2)?,
+                session: r.get(3)?,
+                tool: r.get(4)?,
+                label: r.get(5)?,
+                photos: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+                count: r.get::<_, i64>(7)? as usize,
+                state: ActState::from_code(&r.get::<_, String>(8)?),
+                error: r.get(9)?,
+                op: r.get(10)?,
+            })
+        })? {
+            out.acts.push(r?);
         }
         Ok(out)
     }
@@ -496,6 +522,11 @@ fn one(t: &Transaction, w: &Write) -> rusqlite::Result<()> {
                 q.execute(params![l.photo, l.print as i64, l.turn, l.full.map(|f| f.to_vec()), l.look])?;
             }
         }
+        Write::Act(a) => {
+            let photos = serde_json::to_string(&a.photos).unwrap_or_default();
+            t.prepare_cached("INSERT OR REPLACE INTO agent_acts VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")?.execute(params![a.id, a.at, a.agent, a.session, a.tool, a.label, photos, a.count as i64, a.state.code(), a.error, a.op])?;
+            t.prepare_cached("DELETE FROM agent_acts WHERE id <= ?1")?.execute([a.id - ACTS as i64])?;
+        }
     }
     Ok(())
 }
@@ -549,6 +580,24 @@ mod tests {
         let l = Look { photo: 8, print: u64::MAX, turn: 6, full: Some([7; 32]), look: Some(vec![1, 2]) };
         db.write(&[Write::Rewrites(vec![r.clone()]), Write::Looks(vec![l.clone()])]).unwrap();
         assert_eq!((db.rewrites(5).unwrap(), db.looks().unwrap()), (vec![r], vec![l]));
+        let a = AgentAct { id: 3, at: 9, agent: "Claude".into(), session: "s".into(), tool: "mark_photos".into(), label: "4 étoiles".into(), photos: vec![7, 8], count: 2, state: ActState::Refused, error: Some("non".into()), op: Some(5) };
+        db.write(&[Write::Act(Box::new(a.clone()))]).unwrap();
+        assert_eq!(db.load().unwrap().acts, vec![a.clone()]);
+        db.write(&[Write::Act(Box::new(AgentAct { id: 3 + ACTS as i64, ..a }))]).unwrap();
+        assert_eq!(db.load().unwrap().acts.len(), 1, "les plus anciennes sont oubliées");
+    }
+
+    /// Un catalogue de la V0.6 garde son journal ; l'activité des agents commence vide.
+    #[test]
+    fn catalogue_de_la_v0_6() {
+        let path = temp("v6");
+        let c = Connection::open(&path).unwrap();
+        MIGRATIONS[..5].iter().for_each(|m| c.execute_batch(m).unwrap());
+        c.execute_batch(r#"INSERT INTO operations VALUES(1, 9, 'Rotation', 1, 1, NULL, 3, 3, '{"kind":"rotate"}'); PRAGMA user_version = 5;"#).unwrap();
+        drop(c);
+        let l = Db::open(&path).unwrap().load().unwrap();
+        assert_eq!((l.operations.len(), l.operations[0].extra.kind, l.acts.len()), (1, OpKind::Rotate, 0));
+        assert!(path.with_extension("v5.sqlite").exists());
     }
 
     /// Un catalogue de la V0.4 ou de la V0.5 garde son journal, qui parle de rangements.

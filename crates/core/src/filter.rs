@@ -147,6 +147,8 @@ pub enum Scope {
     Import(i64),
     /// Une collection ; un ensemble réunit tout ce qu'il contient.
     Collection(CollectionId),
+    /// Des photos choisies, sous ce titre : celles d'une action d'agent, par exemple.
+    List(String, std::sync::Arc<std::collections::HashSet<PhotoId>>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

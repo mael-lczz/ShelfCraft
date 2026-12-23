@@ -1,5 +1,6 @@
 //! Interface de ShelfCraft (egui), dans les conventions de la suite ArtCraft.
 
+mod activity;
 mod agents;
 mod app;
 mod collections;

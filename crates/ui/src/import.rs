@@ -234,6 +234,11 @@ impl App {
             self.toast(tf!("Disque débranché : {nom}.", nom = v.name));
         }
         if let Some(a) = self.engine.import_asked() {
+            if self.engine.act(a.act).is_some_and(|x| self.engine.trusts(&x.session)) {
+                self.launch_import(a);
+                self.engine.refuse_import();
+                return;
+            }
             self.dialogs.push(Dialog::AgentImport(Box::new(a)));
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         }

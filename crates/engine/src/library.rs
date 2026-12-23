@@ -232,7 +232,7 @@ impl Library {
 
     pub fn in_scope<'a>(&'a self, scope: &Scope) -> impl Fn(&Photo) -> bool + 'a {
         let folders: Option<HashSet<FolderId>> = match scope {
-            Scope::All | Scope::Missing | Scope::Recent | Scope::Import(_) | Scope::Collection(_) => None,
+            Scope::All | Scope::Missing | Scope::Recent | Scope::Import(_) | Scope::Collection(_) | Scope::List(..) => None,
             Scope::Volume(v) => Some(self.folders.values().filter(|f| f.volume == *v).map(|f| f.id).collect()),
             Scope::Folder(id) => Some(self.folder_tree(*id)),
         };
@@ -246,7 +246,8 @@ impl Library {
             Scope::Import(id) => Some(HashSet::from([*id])),
             _ => None,
         };
-        move |p| (!missing || p.missing) && imports.as_ref().is_none_or(|l| self.imported.get(&p.id).is_some_and(|i| l.contains(i))) && folders.as_ref().is_none_or(|f| f.contains(&p.folder)) && collection.as_ref().is_none_or(|c| c(p))
+        let list = if let Scope::List(_, l) = scope { Some(l.clone()) } else { None };
+        move |p| list.as_ref().is_none_or(|l| l.contains(&p.id)) && (!missing || p.missing) && imports.as_ref().is_none_or(|l| self.imported.get(&p.id).is_some_and(|i| l.contains(i))) && folders.as_ref().is_none_or(|f| f.contains(&p.folder)) && collection.as_ref().is_none_or(|c| c(p))
     }
 
     /// Un dossier et ses sous-dossiers.

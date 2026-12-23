@@ -6,7 +6,7 @@ use crate::settings::Page;
 use crate::theme;
 use crate::widgets::*;
 use egui::{RichText, Ui};
-use shelfcraft_core::{tf, tr};
+use shelfcraft_core::{Access, tf, tr};
 use shelfcraft_mcp::channel::Listener;
 use shelfcraft_mcp::connect;
 
@@ -58,7 +58,23 @@ impl App {
     }
 
     pub fn settings_agents(&mut self, ui: &mut Ui) {
-        ui.label(tr("Claude, Codex et d'autres agents peuvent chercher tes photos, les voir en basse définition et les noter dans ShelfCraft. Ils ne peuvent rien supprimer ni déplacer, et ⌘Z annule ce qu'ils font."));
+        ui.label(tr("Claude, Codex et d'autres agents peuvent chercher tes photos, les voir en basse définition et les trier avec toi dans ShelfCraft. Tu décides jusqu'où ils vont."));
+        section(ui, tr("Ce que les agents peuvent faire"));
+        for (a, l, d) in [
+            (Access::Read, tr("Lecture seule"), tr("Chercher, voir les photos, simuler. Rien ne change.")),
+            (Access::Marks, tr("Non destructif"), tr("Aussi les notes, mots-clés, collections et piles. Tout s'annule.")),
+            (Access::Full, tr("Tout"), tr("Aussi importer, déplacer, renommer, réécrire et mettre à la Corbeille, chaque fois avec ton accord.")),
+        ] {
+            if ui.radio(self.settings.agent_access == a, l).clicked() && self.settings.agent_access != a {
+                self.settings.agent_access = a;
+                self.keep_settings();
+            }
+            faint(ui, d);
+        }
+        if ui.link(RichText::new(tr("Voir l'activité des agents")).size(12.0)).clicked() {
+            self.show_activity = true;
+        }
+        divider(ui);
         section(ui, tr("Agents installés"));
         let mut list = std::mem::take(&mut self.agent_rows);
         for r in &mut list {

@@ -38,8 +38,9 @@ pub enum Dialog {
     Rewrite(Box<crate::lots::RewriteView>),
     /// Ces doublons vont aller à la Corbeille.
     Trash(Box<shelfcraft_engine::TrashJob>),
-    /// Un agent demande une action qui a besoin d'un accord.
-    AgentAsk(Request),
+    /// Un agent demande une action qui a besoin d'un accord ; et l'action d'où vient la demande.
+    AgentAsk(Request, i64),
+    UndoAll(crate::activity::UndoAll),
 }
 
 impl App {
@@ -54,7 +55,7 @@ impl App {
         let width = match &d {
             Dialog::Settings(_) => max.min(760.0),
             Dialog::Collection(c) if matches!(c.content, shelfcraft_core::Content::Smart(_)) => max.min(640.0),
-            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_)) | Dialog::Rewrite(_) | Dialog::Trash(_) => max.min(620.0),
+            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_) | Request::Rewrite(_) | Request::Trash(_), _) | Dialog::Rewrite(_) | Dialog::Trash(_) => max.min(620.0),
             _ => max.min(430.0),
         };
         let mut close = esc;
@@ -89,6 +90,10 @@ impl App {
                 Dialog::Settings(page) => {
                     self.settings_body(ui, page);
                     buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter && !ui.ctx().text_edit_focused());
+                    if std::mem::take(&mut self.show_activity) {
+                        self.show_pane(crate::docks::Pane::Activity);
+                        close = true;
+                    }
                 }
                 Dialog::Agents => {
                     ui.heading(tr("Utiliser ShelfCraft avec Claude ?"));
@@ -162,7 +167,7 @@ impl App {
                 }
                 Dialog::AgentImport(ask) => {
                     let (o, n) = (&ask.options, ask.items.len());
-                    ui.heading(tr("Un agent IA propose un import"));
+                    self.ask_heading(ui, ask.act);
                     if o.mode == ImportMode::Copy {
                         let size = crate::import::size_text(ask.items.iter().map(|i| i.size).sum());
                         ui.label(tn!(n, "Copier {n} photo ({taille}) depuis « {nom} » ?", "Copier {n} photos ({taille}) depuis « {nom} » ?", taille = size, nom = ask.from()));
@@ -182,6 +187,7 @@ impl App {
                     }
                     ui.add_space(4.0);
                     faint(ui, tr("Les originaux ne sont ni modifiés ni supprimés."));
+                    self.trust_box(ui, ask.act);
                     // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
                     let mut done = None;
                     buttons(ui, &mut |ui| {
@@ -192,6 +198,9 @@ impl App {
                             done = Some(false);
                         }
                     });
+                    if let Some(yes) = done {
+                        self.answered(ask.act, yes);
+                    }
                     match done {
                         Some(true) => {
                             self.launch_import((**ask).clone());
@@ -219,21 +228,6 @@ impl App {
                         close |= ui.button(tr("Annuler")).clicked();
                     });
                 }
-                Dialog::AgentAsk(Request::DropCollection(id)) => {
-                    let name = self.engine.library().collection(*id).map(|c| c.name);
-                    ui.heading(tr("Un agent IA demande ton accord"));
-                    ui.label(tf!("Supprimer la collection « {nom} » ?", nom = name.as_deref().unwrap_or("?")));
-                    faint(ui, tr("Les photos restent dans la bibliothèque, et ⌘Z annule."));
-                    buttons(ui, &mut |ui| {
-                        // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
-                        if primary(ui, tr("Supprimer")) {
-                            self.engine.delete_collection(*id, true);
-                            close = true;
-                        }
-                        close |= ui.button(tr("Refuser")).clicked();
-                    });
-                    close |= name.is_none();
-                }
                 Dialog::Sort(sim) => {
                     ui.heading(tr("Ranger ces photos ?"));
                     let label = self.sort_summary(ui, sim);
@@ -245,10 +239,11 @@ impl App {
                         close |= ui.button(tr("Annuler")).clicked();
                     });
                 }
-                Dialog::AgentAsk(Request::Sort(sim)) => {
-                    ui.heading(tr("Un agent IA demande ton accord"));
-                    ui.label(tf!("Il propose ce rangement : « {nom} »", nom = sim.name));
-                    let label = self.sort_summary(ui, sim);
+                Dialog::AgentAsk(r, act) => {
+                    let act = *act;
+                    self.ask_heading(ui, act);
+                    let label = self.ask_body(ui, r);
+                    self.trust_box(ui, act);
                     // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
                     let mut done = None;
                     buttons(ui, &mut |ui| {
@@ -259,45 +254,17 @@ impl App {
                             done = Some(false);
                         }
                     });
-                    if done == Some(true) {
-                        self.launch_sort(sim.clone(), true);
-                    }
-                    if done.is_some() {
-                        // Sans effet si le rangement a démarré.
-                        self.engine.refuse_sort();
+                    if let Some(yes) = done {
+                        self.answered(act, yes);
+                        if yes { self.grant(r, act) } else { self.refuse(r, act) }
                         close = true;
                     }
                 }
-                // Passe par `UndoSort`.
-                Dialog::AgentAsk(Request::UndoOperation(_)) => close = true,
+                Dialog::UndoAll(u) => close |= self.undo_all_body(ui, u, enter),
                 Dialog::UndoSort(u) => close |= self.undo_sort_body(ui, u, enter, esc),
                 Dialog::Operations(j) => {
                     self.journal_body(ui, j);
                     buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
-                }
-                Dialog::AgentAsk(Request::Frames(job)) => {
-                    ui.heading(tr("Un agent IA demande ton accord"));
-                    let n = job.photos.len();
-                    ui.label(tn!(n, "Créer {n} image encadrée avec « {nom} » ?", "Créer {n} images encadrées avec « {nom} » ?", nom = job.frame.name));
-                    faint(ui, &tf!("Dans {dossier}", dossier = job.folder.display()));
-                    faint(ui, tr("Ce sont de nouveaux fichiers. Tes photos ne changent pas."));
-                    // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
-                    let mut done = None;
-                    buttons(ui, &mut |ui| {
-                        if primary(ui, &tn!(n, "Créer {n} image", "Créer {n} images")) {
-                            done = Some(true);
-                        }
-                        if ui.button(tr("Refuser")).clicked() || esc {
-                            done = Some(false);
-                        }
-                    });
-                    if done == Some(true) {
-                        self.launch_frames((**job).clone(), true);
-                    }
-                    if done.is_some() {
-                        self.engine.refuse_frames();
-                        close = true;
-                    }
                 }
                 Dialog::Rewrite(r) => close |= self.rewrite_body(ui, r, enter),
                 Dialog::Trash(job) => {
@@ -309,36 +276,6 @@ impl App {
                         }
                         close |= ui.button(tr("Annuler")).clicked();
                     });
-                }
-                Dialog::AgentAsk(r @ (Request::Rewrite(_) | Request::Trash(_))) => {
-                    ui.heading(tr("Un agent IA demande ton accord"));
-                    let label = match &*r {
-                        Request::Rewrite(p) => self.rewrite_summary(ui, p),
-                        Request::Trash(j) => self.trash_summary(ui, j),
-                        _ => String::new(),
-                    };
-                    // Entrée ne suffit pas : l'utilisateur est peut-être en train de trier.
-                    let mut done = None;
-                    buttons(ui, &mut |ui| {
-                        if primary(ui, &label) {
-                            done = Some(true);
-                        }
-                        if ui.button(tr("Refuser")).clicked() || esc {
-                            done = Some(false);
-                        }
-                    });
-                    if done == Some(true) {
-                        match &*r {
-                            Request::Rewrite(p) => self.launch_rewrite(p, true),
-                            Request::Trash(j) => self.launch_trash((**j).clone(), true),
-                            _ => {}
-                        }
-                    }
-                    if done.is_some() {
-                        // Sans effet si l'opération a démarré.
-                        self.engine.refuse_sort();
-                        close = true;
-                    }
                 }
                 Dialog::FramePreset(p) => close |= self.preset_body(ui, p, enter),
                 Dialog::Logos => {
@@ -393,6 +330,31 @@ impl App {
             self.recording = None;
         } else {
             self.dialogs.insert(depth, d);
+        }
+    }
+
+    /// Ce que propose un agent ; renvoie le texte du bouton qui accepte.
+    fn ask_body(&mut self, ui: &mut Ui, r: &Request) -> String {
+        match r {
+            Request::Sort(sim) => {
+                ui.label(tf!("Il propose ce rangement : « {nom} »", nom = sim.name));
+                self.sort_summary(ui, sim)
+            }
+            Request::Frames(job) => {
+                let n = job.photos.len();
+                ui.label(tn!(n, "Créer {n} image encadrée avec « {nom} » ?", "Créer {n} images encadrées avec « {nom} » ?", nom = job.frame.name));
+                faint(ui, &tf!("Dans {dossier}", dossier = job.folder.display()));
+                faint(ui, tr("Ce sont de nouveaux fichiers. Tes photos ne changent pas."));
+                tn!(n, "Créer {n} image", "Créer {n} images")
+            }
+            Request::Rewrite(p) => self.rewrite_summary(ui, p),
+            Request::Trash(j) => self.trash_summary(ui, j),
+            r => {
+                let (question, details, label) = self.simple_ask(r);
+                ui.label(question);
+                details.iter().for_each(|d| faint(ui, d));
+                label
+            }
         }
     }
 

@@ -34,6 +34,8 @@ pub struct SortState {
     /// Remet les photos à leur place.
     pub undo: bool,
     pub agent: bool,
+    /// Action d'agent qui l'a demandée.
+    pub act: i64,
     /// Photos.
     pub total: usize,
     pub done: usize,
@@ -766,7 +768,7 @@ impl Run<'_> {
         for (id, before, after) in &x.marks {
             if let Some(p) = lib.get_mut(*id) {
                 // Ce qui a changé depuis est gardé.
-                p.marks = before.merge(after, &p.marks).0;
+                p.marks = p.marks.merge(after, before).0;
                 p.unsaved = true;
                 ids.push(*id);
             }
@@ -824,8 +826,15 @@ impl Run<'_> {
         lib.rev += 1;
         drop(lib);
         let all = r.is_ok() && errors == 0;
+        let phase = if r.is_ok() { Phase::Done } else { Phase::Stopped };
+        let said = match &r {
+            Err(Bad::Halt(m)) => Some(m.clone()),
+            _ if errors > 0 => Some(tn!(errors, "{n} photo n'a pas pu être traitée.", "{n} photos n'ont pas pu être traitées.")),
+            _ => None,
+        };
+        i.act_over(crate::agents::now(), phase, said);
         i.sort_state(|s| {
-            s.phase = if r.is_ok() { Phase::Done } else { Phase::Stopped };
+            s.phase = phase;
             s.message = match r {
                 Err(Bad::Halt(m)) => Some(m),
                 _ => None,
@@ -900,15 +909,18 @@ impl Engine {
             return Err(tr("Un rangement est déjà en cours, ou attend l'accord de l'utilisateur.").into());
         }
         self.ask_user(r)?;
-        lock(&self.inner.sorts).state = Some(state);
+        lock(&self.inner.sorts).state = Some(SortState { act: crate::agents::now(), ..state });
         Ok(())
     }
     pub fn refuse_sort(&self) {
+        let mut act = 0;
         self.inner.sort_state(|s| {
             if s.phase == Phase::Waiting {
                 s.phase = Phase::Refused;
+                act = s.act;
             }
         });
+        self.inner.act_state(act, ActState::Refused);
     }
 
     pub(crate) fn begin(&self, op: Operation, work: impl FnOnce(&Inner, Operation) + Send + 'static) -> Result<i64, String> {
@@ -923,10 +935,18 @@ impl Engine {
             let _ = t.join();
         }
         self.inner.sort_stop.store(false, Ordering::Relaxed);
-        s.state = Some(SortState { id: op.id, name: op.name.clone(), phase: Phase::Running, undo: op.undoes.is_some(), kind: op.extra.kind, agent: op.agent, total: op.photos, ..Default::default() });
+        let act = crate::agents::now();
+        s.state = Some(SortState { id: op.id, name: op.name.clone(), phase: Phase::Running, undo: op.undoes.is_some(), kind: op.extra.kind, agent: op.agent, act, total: op.photos, ..Default::default() });
         self.inner.write().operations.insert(op.id, op.clone());
         let (i, id) = (self.inner.clone(), op.id);
-        match std::thread::Builder::new().name("rangement".into()).spawn(move || work(&i, op)) {
+        if act != 0 {
+            let undo = op.undoes.is_some();
+            i.act(act, |a| {
+                (a.state, a.op) = (ActState::Running, Some(id));
+                a.label = if undo { tf!("Annulation de « {nom} »", nom = op.name) } else { op.name.clone() };
+            });
+        }
+        match std::thread::Builder::new().name("rangement".into()).spawn(move || crate::on_behalf(act, || work(&i, op))) {
             Ok(t) => s.thread = Some(t),
             Err(e) => {
                 s.state = None;
@@ -968,7 +988,7 @@ impl Engine {
             let (cut, any) = (matches!(r, Err(Bad::Cut)), run.op.done > 0);
             run.finish(r);
             if any && !cut {
-                lock(&i.history).push(label, agent, Action::Operation(id));
+                i.record(label, agent, Action::Operation(id));
             }
         })
     }

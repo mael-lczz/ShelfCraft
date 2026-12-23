@@ -41,6 +41,8 @@ pub struct DupState {
     pub done: usize,
     /// Photos qui n'ont pas pu être comparées : illisibles, ou sans relief.
     pub blind: usize,
+    /// Action d'agent qui l'a lancée.
+    pub act: i64,
 }
 
 /// Des photos identiques, ou presque.
@@ -640,9 +642,15 @@ impl Engine {
             let _ = t.join();
         }
         self.inner.dups.stop.store(false, Ordering::Relaxed);
-        *lock(&self.inner.dups.state) = DupState { phase: Some(Phase::Running), total: photos.len(), ..Default::default() };
+        let act = crate::agents::now();
+        *lock(&self.inner.dups.state) = DupState { phase: Some(Phase::Running), total: photos.len(), act, ..Default::default() };
         let i = self.inner.clone();
-        let t = std::thread::Builder::new().name("doublons".into()).spawn(move || i.analyse(photos, likeness));
+        let t = std::thread::Builder::new().name("doublons".into()).spawn(move || {
+            i.act_state(act, ActState::Running);
+            i.analyse(photos, likeness);
+            let p = lock(&i.dups.state).phase;
+            i.act_over(act, p.unwrap_or(Phase::Stopped), None);
+        });
         *lock(&self.inner.dups.thread) = t.ok();
     }
     pub fn stop_duplicates(&self) {
@@ -697,7 +705,7 @@ impl Engine {
             let (cut, any) = (matches!(r, Err(Bad::Cut)), run.op.done > 0);
             run.finish(r);
             if any && !cut {
-                lock(&i.history).push(label, agent, Action::Operation(id));
+                i.record(label, agent, Action::Operation(id));
             }
         })
     }
@@ -721,7 +729,7 @@ impl Engine {
         let n = list.iter().filter(|l| l.2.flag == Flag::Reject).count();
         if !list.is_empty() {
             self.inner.put_marks(&list);
-            lock(&self.inner.history).push(tn!(n, "Rejeter {n} doublon", "Rejeter {n} doublons"), agent, Action::Marks(list));
+            self.inner.record(tn!(n, "Rejeter {n} doublon", "Rejeter {n} doublons"), agent, Action::Marks(list));
             (self.inner.wake)();
         }
         n

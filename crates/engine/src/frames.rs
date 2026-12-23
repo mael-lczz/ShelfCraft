@@ -145,6 +145,7 @@ pub struct FrameJob {
 pub struct FrameState {
     pub phase: Phase,
     pub agent: bool,
+    pub act: i64,
     pub total: usize,
     pub done: usize,
     pub folder: PathBuf,
@@ -363,7 +364,13 @@ impl Inner {
                 });
             }
         });
-        self.frame_state(|s| s.phase = if s.done < s.total { Phase::Stopped } else { Phase::Done });
+        let (mut phase, mut said) = (Phase::Done, None);
+        self.frame_state(|s| {
+            s.phase = if s.done < s.total { Phase::Stopped } else { Phase::Done };
+            phase = s.phase;
+            said = s.message.clone().or_else(|| (!s.errors.is_empty()).then(|| tn!(s.errors.len(), "{n} photo n'a pas pu être traitée.", "{n} photos n'ont pas pu être traitées.")));
+        });
+        self.act_over(crate::agents::now(), phase, said);
     }
 }
 
@@ -541,9 +548,13 @@ impl Engine {
             let _ = t.join();
         }
         self.inner.frames.stop.store(false, Ordering::Relaxed);
-        r.state = Some(FrameState { agent, total: job.photos.len(), folder: job.folder.clone(), ..Default::default() });
+        let act = crate::agents::now();
+        r.state = Some(FrameState { agent, act, total: job.photos.len(), folder: job.folder.clone(), ..Default::default() });
         let i = self.inner.clone();
-        match std::thread::Builder::new().name("cadres".into()).spawn(move || i.frame_all(&job)) {
+        if act != 0 {
+            i.act(act, |a| (a.state, a.label) = (ActState::Running, tn!(job.photos.len(), "Créer {n} image encadrée", "Créer {n} images encadrées")));
+        }
+        match std::thread::Builder::new().name("cadres".into()).spawn(move || crate::on_behalf(act, || i.frame_all(&job))) {
             Ok(t) => r.thread = Some(t),
             Err(e) => {
                 r.state = None;
@@ -559,18 +570,21 @@ impl Engine {
         if lock(&self.inner.frames.run).state.as_ref().is_some_and(|s| matches!(s.phase, Phase::Running | Phase::Waiting)) {
             return Err(tr("Un export de cadres est déjà en cours, ou attend l'accord de l'utilisateur.").into());
         }
-        let state = FrameState { phase: Phase::Waiting, agent: true, total: job.photos.len(), folder: job.folder.clone(), ..Default::default() };
+        let state = FrameState { phase: Phase::Waiting, agent: true, act: crate::agents::now(), total: job.photos.len(), folder: job.folder.clone(), ..Default::default() };
         self.ask_user(Request::Frames(Box::new(job)))?;
         lock(&self.inner.frames.run).state = Some(state);
         Ok(())
     }
     /// Sans effet si l'export a démarré.
     pub fn refuse_frames(&self) {
+        let mut act = 0;
         self.inner.frame_state(|s| {
             if s.phase == Phase::Waiting {
                 s.phase = Phase::Refused;
+                act = s.act;
             }
         });
+        self.inner.act_state(act, ActState::Refused);
     }
 }
 

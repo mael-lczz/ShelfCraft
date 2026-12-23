@@ -2,6 +2,7 @@
 //! passent par `Engine` ; aucune de ses méthodes courantes n'attend un fichier.
 #![forbid(unsafe_code)]
 
+mod agents;
 mod browse;
 mod cache;
 mod dups;
@@ -20,6 +21,7 @@ mod sort;
 mod watch;
 mod work;
 
+pub use agents::{Asked, CanUndo, Prefs, Show, View, Who, full_folder, on_behalf};
 pub use browse::{Browse, Item, Mounted, Shelf};
 pub use cache::THUMB;
 pub use frames::{FrameAsk, FrameJob, FrameLater, FrameState, FrameView, LogoFile, parse as parse_frame, write as write_frame};
@@ -58,11 +60,13 @@ pub struct Options {
     pub xmp: XmpMode,
     pub french_labels: bool,
     pub cache_mb: u64,
+    /// Ce que les agents peuvent faire.
+    pub access: Access,
 }
 
 impl From<&Settings> for Options {
     fn from(s: &Settings) -> Self {
-        Options { xmp: s.xmp, french_labels: s.french_labels, cache_mb: s.cache_mb }
+        Options { xmp: s.xmp, french_labels: s.french_labels, cache_mb: s.cache_mb, access: s.agent_access }
     }
 }
 
@@ -112,7 +116,8 @@ pub(crate) struct Inner {
     pub imports: Mutex<import::Imports>,
     pub import_stop: AtomicBool,
     /// Demandes des agents qui attendent un accord.
-    pub requests: Mutex<Vec<Request>>,
+    pub requests: Mutex<Vec<agents::Asked>>,
+    pub desk: agents::Desk,
     pub sorts: Mutex<sort::Sorts>,
     pub sort_stop: AtomicBool,
     /// Jeux de règles, relus au démarrage.
@@ -232,7 +237,9 @@ impl Engine {
     pub fn open(sys: Arc<dyn Platform>, options: Options, wake: impl Fn() + Send + Sync + 'static) -> Result<Engine, OpenError> {
         let guard = only_one()?;
         let mut db = Db::open(&shelfcraft_catalog::path())?;
-        let mut lib = Library::new(db.load()?);
+        let mut loaded = db.load()?;
+        let acts = std::mem::take(&mut loaded.acts);
+        let mut lib = Library::new(loaded);
         let cut: Vec<(Operation, Vec<OpFile>, Vec<Rewrite>)> = lib.operations.values().filter(|o| o.state == OpState::Running).map(|o| Ok((o.clone(), db.op_files(o.id)?, db.rewrites(o.id)?))).collect::<Result<_, OpenError>>()?;
         let mounted = sys.volumes();
         for v in &mounted {
@@ -272,6 +279,7 @@ impl Engine {
             imports: Mutex::default(),
             import_stop: AtomicBool::new(false),
             requests: Mutex::default(),
+            desk: agents::Desk::load(acts),
             confirm: AtomicBool::new(false),
             sorts: Mutex::default(),
             sort_stop: AtomicBool::new(false),
@@ -370,7 +378,7 @@ impl Engine {
         self.inner.save(vec![Write::Volume(v.uuid, v.name)]);
         self.inner.set_source(id, true);
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
-        lock(&self.inner.history).push(tf!("Ajouter « {dossier} »", dossier = name), agent, Action::Source(id, true));
+        self.inner.record(tf!("Ajouter « {dossier} »", dossier = name), agent, Action::Source(id, true));
         Ok(id)
     }
 
@@ -378,7 +386,7 @@ impl Engine {
     pub fn remove_source(&self, id: i64) {
         let name = self.inner.read().sources.iter().find(|s| s.id == id).map(|s| s.path.rsplit('/').next().unwrap_or_default().to_string()).unwrap_or_default();
         self.inner.set_source(id, false);
-        lock(&self.inner.history).push(tf!("Retirer « {dossier} »", dossier = name), false, Action::Source(id, false));
+        self.inner.record(tf!("Retirer « {dossier} »", dossier = name), false, Action::Source(id, false));
     }
 
     /// Un dossier suivi a été déplacé : voici son nouvel emplacement.
@@ -415,7 +423,7 @@ impl Engine {
         let n = gone.len();
         if n > 0 {
             self.inner.save(vec![Write::Forget(ids)]);
-            lock(&self.inner.history).push(tn!(n, "Oublier {n} photo manquante", "Oublier {n} photos manquantes"), false, Action::Forget(gone));
+            self.inner.record(tn!(n, "Oublier {n} photo manquante", "Oublier {n} photos manquantes"), false, Action::Forget(gone));
             (self.inner.wake)();
         }
         n

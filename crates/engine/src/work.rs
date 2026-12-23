@@ -331,6 +331,35 @@ impl Engine {
         self.inner.large(id, side)
     }
 
+    /// Planche de vignettes, `columns` par ligne, pour qu'un agent en compare beaucoup d'un coup.
+    /// Renvoie aussi les photos qui n'ont pas pu être dessinées.
+    pub fn contact_sheet(&self, ids: &[PhotoId], columns: usize, cell: u32) -> Result<(Vec<u8>, Vec<PhotoId>), String> {
+        const GAP: u32 = 6;
+        let columns = columns.clamp(1, ids.len().max(1));
+        let rows = ids.len().div_ceil(columns);
+        let step = cell + GAP;
+        let (w, h) = (columns as u32 * step + GAP, rows as u32 * step + GAP);
+        let mut sheet = Pixels { w, h, rgba: [28, 28, 30, 255].repeat((w * h) as usize) };
+        let mut blank = Vec::new();
+        for (k, id) in ids.iter().enumerate() {
+            let turn = self.inner.read().get(*id).map(Photo::orientation).unwrap_or_default();
+            let Ok(x) = self.inner.thumb(*id) else {
+                blank.push(*id);
+                continue;
+            };
+            let x = shelfcraft_media::upright(shelfcraft_media::shrink(x, cell), turn);
+            let left = GAP + (k % columns) as u32 * step + (cell - x.w.min(cell)) / 2;
+            let top = GAP + (k / columns) as u32 * step + (cell - x.h.min(cell)) / 2;
+            for (y, row) in x.rgba.chunks_exact(x.w as usize * 4).enumerate() {
+                let at = ((top + y as u32) * w + left) as usize * 4;
+                if let Some(to) = sheet.rgba.get_mut(at..at + row.len()) {
+                    to.copy_from_slice(row);
+                }
+            }
+        }
+        Ok((shelfcraft_media::encode_thumb(&sheet, 82)?, blank))
+    }
+
     /// JPEG d'au plus `side` pixels, à l'endroit, pour un agent.
     pub fn picture(&self, id: PhotoId, side: u32) -> Result<Vec<u8>, String> {
         let o = self.inner.read().get(id).ok_or(tr("Photo inconnue."))?.orientation();

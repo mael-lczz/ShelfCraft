@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use shelfcraft_engine::Engine;
+use shelfcraft_engine::{Engine, Who};
 use std::io::{BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -100,7 +100,10 @@ fn serve(mut stream: TcpStream, secret: &str, engine: &Weak<Engine>) {
     }
     let Ok(v) = serde_json::from_slice::<Value>(&line) else { return };
     let res = match engine.upgrade() {
-        Some(e) => guard(|| tools::call(&e, v["tool"].as_str().unwrap_or_default(), &v["args"])),
+        Some(e) => {
+            let text = |k: &str| v[k].as_str().unwrap_or_default().chars().take(60).collect::<String>();
+            guard(|| tools::call(&e, &Who { name: text("agent"), session: text("session") }, v["tool"].as_str().unwrap_or_default(), &v["args"]))
+        }
         None => Err(tr("ShelfCraft se ferme.").into()),
     };
     let out = match res {
@@ -123,7 +126,7 @@ pub fn app_is_open() -> bool {
 
 impl From<Remote> for Caller {
     fn from(_: Remote) -> Caller {
-        Box::new(|tool, args| {
+        Box::new(|who, tool, args| {
             let (stream, token) = match dial() {
                 Some(s) => s,
                 None => {
@@ -131,7 +134,7 @@ impl From<Remote> for Caller {
                     wait_for_app()?
                 }
             };
-            call(stream, &token, tool, args)
+            call(stream, &token, who, tool, args)
         })
     }
 }
@@ -153,10 +156,10 @@ fn wait_for_app() -> Result<(TcpStream, String), String> {
     Err(tr("ShelfCraft ne s'est pas ouvert. Demande à l'utilisateur de lancer l'app, puis réessaie.").into())
 }
 
-fn call(mut stream: TcpStream, token: &str, tool: &str, args: &Value) -> Result<Reply, String> {
+fn call(mut stream: TcpStream, token: &str, who: &Who, tool: &str, args: &Value) -> Result<Reply, String> {
     let lost = |_| tr("La connexion avec ShelfCraft a été coupée : vérifie l'état des photos avec get_photos avant de recommencer.").to_string();
     stream.set_read_timeout(Some(CALL + Duration::from_secs(5))).map_err(lost)?;
-    write!(stream, "{token}\n{}\n", json!({"tool": tool, "args": args})).map_err(lost)?;
+    write!(stream, "{token}\n{}\n", json!({"tool": tool, "args": args, "agent": who.name, "session": who.session})).map_err(lost)?;
     let mut line = Vec::new();
     read_line(&mut BufReader::new(stream), &mut line).map_err(lost)?;
     let v: Value = serde_json::from_slice(&line).map_err(|_| lost(std::io::ErrorKind::InvalidData.into()))?;

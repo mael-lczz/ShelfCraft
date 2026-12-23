@@ -5,7 +5,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use shelfcraft_core::*;
-use shelfcraft_engine::{Change, Engine, Library};
+use shelfcraft_engine::{Change, Engine, Library, Who};
 
 #[derive(Clone, Debug)]
 pub enum Content {
@@ -16,9 +16,15 @@ pub enum Content {
 pub type Reply = Vec<Content>;
 pub type Res<T> = Result<T, String>;
 
-/// Photos renvoyées par une recherche, au plus.
-const MAX_FOUND: usize = 500;
+/// Photos renvoyées par une recherche ou une lecture, au plus.
+pub const MAX_FOUND: usize = 500;
+/// Aperçus par appel ; au-delà de `LARGE` pixels, quatre seulement.
 const MAX_VIEW: usize = 12;
+const LARGE: u32 = 1024;
+/// Vignettes d'une planche.
+const MAX_SHEET: usize = 30;
+/// Dossiers et mots-clés de `get_library`, au plus.
+const MAX_LIST: usize = 500;
 
 // --- Définitions ---------------------------------------------------------------------------------
 
@@ -30,6 +36,33 @@ fn tool(name: &str, title: &str, read_only: bool, description: &str, properties:
         "inputSchema": {"type": "object", "properties": properties, "required": required, "additionalProperties": false},
         "annotations": {"title": title, "readOnlyHint": read_only, "destructiveHint": false, "openWorldHint": false},
     })
+}
+
+/// Droit nécessaire à un outil. Un outil absent de cette liste demande tous les droits.
+pub fn needs(name: &str) -> Access {
+    match name {
+        "get_library" | "get_statistics" | "search_photos" | "get_photos" | "view_photos" | "contact_sheet" | "get_selection" | "list_collections" | "list_volumes" | "read_volume" | "import_status" | "list_rule_sets" | "simulate_rules" | "simulate_move" | "simulate_rename" | "read_simulation"
+        | "find_duplicates" | "list_operations" | "list_frame_presets" | "preview_frame" | "frames_status" | "get_preferences" | "list_activity" => Access::Read,
+        "mark_photos" | "edit_collection" | "fill_collection" | "delete_collection" | "stack_photos" | "save_metadata" | "save_rule_set" | "delete_rule_set" | "save_frame_preset" | "delete_frame_preset" | "show_photos" | "add_folder" | "remove_folder" | "relocate_folder" | "refresh_folders" | "forget_missing"
+        | "set_preferences" | "undo" | "undo_action" | "stop_action" => Access::Marks,
+        // Rejeter des doublons n'est qu'un drapeau : `files::resolve` vérifie la Corbeille.
+        "resolve_duplicates" => Access::Marks,
+        _ => Access::Full,
+    }
+}
+
+/// Refus lisible par un agent.
+pub fn allow(e: &Engine, need: Access) -> Res<()> {
+    if e.access() >= need {
+        return Ok(());
+    }
+    Err(format!(
+        "permission_denied: {}",
+        match need {
+            Access::Full => tr("l'utilisateur ne permet pas aux agents d'agir sur les fichiers. Il peut changer cela dans ShelfCraft : Préférences › Agents IA. N'essaie pas de contourner ce choix."),
+            _ => tr("l'utilisateur a limité les agents à la lecture. Il peut changer cela dans ShelfCraft : Préférences › Agents IA. N'essaie pas de contourner ce choix."),
+        }
+    ))
 }
 
 /// Peut faire disparaître un fichier, même si l'utilisateur doit accepter.
@@ -81,11 +114,22 @@ pub fn definitions() -> Value {
     }
     json!([
         tool("get_library", tr("Voir la bibliothèque"), true, tr("Disques (branchés ou non), dossiers avec leur nombre de photos, boîtiers, objectifs, mots-clés et période couverte."), json!({}), &[]),
+        tool("get_statistics", tr("Voir les statistiques"), true, tr("Nombre de photos par boîtier, objectif, année, mois, note, drapeau, couleur, type et disque, et place occupée."), json!({}), &[]),
         tool("search_photos", tr("Chercher des photos"), true, tr("Photos qui remplissent tous les critères donnés, avec leurs notes et l'essentiel de la prise de vue. Sans critère : toute la bibliothèque."), search, &[]),
-        tool("get_photos", tr("Lire les métadonnées"), true, tr("Toutes les métadonnées de photos : fichier, dimensions, prise de vue, GPS, notes, mots-clés, état du disque et du XMP."), json!({"photo_ids": ids}), &["photo_ids"]),
-        tool("view_photos", tr("Voir des photos"), true, tr("Aperçus JPEG en basse définition, à l'endroit, douze photos au plus par appel."), json!({
+        tool("get_photos", tr("Lire les métadonnées"), true, tr("Toutes les métadonnées de photos : fichier, dimensions, prise de vue, GPS, notes, mots-clés, état du disque et du XMP. 500 photos au plus par appel."), json!({"photo_ids": ids}), &["photo_ids"]),
+        tool("view_photos", tr("Voir des photos"), true, tr("Aperçus JPEG en basse définition, à l'endroit : douze photos au plus par appel, quatre au-delà de 1024 pixels. Pour comparer beaucoup de photos, commence par contact_sheet."), json!({
             "photo_ids": ids,
             "size": {"type": "integer", "minimum": 128, "maximum": 1600, "description": tr("Grand côté en pixels, 512 si absent. Au-delà de 512, le disque de la photo doit être branché.")},
+        }), &["photo_ids"]),
+        tool("contact_sheet", tr("Voir une planche"), true, tr("Une seule image avec jusqu'à trente vignettes, pour trier à l'œil par sujet, par qualité ou par série. rows donne l'identifiant de chaque photo, ligne par ligne, de gauche à droite."), json!({
+            "photo_ids": ids,
+            "columns": {"type": "integer", "minimum": 1, "maximum": 6, "description": tr("Vignettes par ligne, 6 si absent.")},
+        }), &["photo_ids"]),
+        tool("get_selection", tr("Voir la sélection"), true, tr("Ce que l'utilisateur regarde dans l'app : vue, dossier ou collection, photo active et photos sélectionnées. À appeler quand il parle de « ces photos »."), json!({}), &[]),
+        tool("show_photos", tr("Montrer des photos"), false, tr("Affiche des photos dans l'app et les sélectionne, pour que l'utilisateur les voie. Ne change rien d'autre."), json!({
+            "photo_ids": ids,
+            "title": s(tr("Titre affiché, par exemple « Les plus nettes ».")),
+            "view": {"type": "string", "enum": ["grid", "loupe", "compare", "survey"], "description": tr("grid si absent ; compare : les deux premières côte à côte ; survey : toutes à l'écran.")},
         }), &["photo_ids"]),
         tool("mark_photos", tr("Noter des photos"), false, tr("Note, drapeau, couleur, mots-clés et rotation, en une seule étape d'historique annulable. Seuls les champs donnés changent. Les fichiers photo ne sont pas modifiés."), json!({
             "photo_ids": ids,
@@ -116,6 +160,14 @@ pub fn definitions() -> Value {
             "action": {"type": "string", "enum": ["stack", "unstack", "cover", "open", "close"]},
         }), &["photo_ids", "action"]),
         tool("save_metadata", tr("Enregistrer les métadonnées"), false, tr("Écrit les notes en attente dans les fichiers .xmp, quand l'utilisateur a choisi l'écriture à la demande."), json!({}), &[]),
+        tool("add_folder", tr("Proposer un dossier"), false, tr("Propose de suivre un dossier de photos là où il est, sous-dossiers compris. L'utilisateur accepte ou refuse dans l'app. Rien n'est copié ni déplacé."), json!({"path": s(tr("Dossier, chemin complet."))}), &["path"]),
+        tool("remove_folder", tr("Proposer de retirer un dossier"), false, tr("Propose de ne plus suivre un dossier. Les fichiers restent sur le disque, et les notes sont gardées s'il revient. L'utilisateur accepte ou refuse dans l'app."), json!({"folder_id": int(tr("Dossier suivi (id de get_library, followed: true)."))}), &["folder_id"]),
+        tool("relocate_folder", tr("Localiser un dossier"), false, tr("Un dossier a été déplacé hors de l'app et ses photos sont introuvables : propose son nouvel emplacement. Notes et collections suivent. L'utilisateur accepte ou refuse dans l'app."), json!({
+            "folder_id": int(tr("Dossier dont les photos manquent (id de get_library).")),
+            "path": s(tr("Où il se trouve maintenant, chemin complet.")),
+        }), &["folder_id", "path"]),
+        tool("refresh_folders", tr("Actualiser les dossiers"), false, tr("Relit les dossiers suivis, et reprend une indexation arrêtée."), json!({}), &[]),
+        tool("forget_missing", tr("Proposer d'oublier des photos"), false, tr("Propose de retirer du catalogue des photos dont le fichier n'existe plus, avec leurs notes. L'utilisateur accepte ou refuse dans l'app. Si elles ont seulement été déplacées, préfère relocate_folder."), json!({"photo_ids": ids}), &["photo_ids"]),
         tool("list_volumes", tr("Voir les disques branchés"), true, tr("Cartes et disques externes branchés en ce moment, avec leur place libre."), json!({}), &[]),
         tool("read_volume", tr("Voir le contenu d'une carte"), true, tr("Photos d'une carte, d'un disque ou d'un dossier avant l'import : par jour, par type, et lesquelles sont déjà importées."), json!({
             "volume_id": s(tr("Disque (id de list_volumes).")),
@@ -138,11 +190,13 @@ pub fn definitions() -> Value {
             "include_known": {"type": "boolean", "description": tr("Reprendre aussi les photos déjà importées.")},
         }), &[]),
         tool("import_status", tr("Suivre un import"), true, tr("Import en cours ou dernier import, et historique."), json!({}), &[]),
+        tool("eject_volume", tr("Proposer d'éjecter un disque"), false, tr("Propose de démonter une carte ou un disque externe pour le retirer. L'utilisateur accepte ou refuse dans l'app."), json!({"volume_id": s(tr("Disque (id de list_volumes)."))}), &["volume_id"]),
         tool("list_rule_sets", tr("Voir les règles de rangement"), true, tr("Jeux de règles « si… alors… » enregistrés."), json!({}), &[]),
         tool("save_rule_set", tr("Enregistrer un jeu de règles"), false, tr("Crée un jeu de règles, ou en remplace un. Enregistrer ne range rien. La réponse contient l'ancienne version."), json!({
             "rule_set": crate::sort::schema(),
             "replaces": s(tr("Nom du jeu à remplacer (list_rule_sets). Absent : un nouveau.")),
         }), &["rule_set"]),
+        tool("delete_rule_set", tr("Proposer de supprimer un jeu de règles"), false, tr("Propose de mettre un jeu de règles à la Corbeille. Aucune photo ne bouge. L'utilisateur accepte ou refuse dans l'app."), json!({"name": s(tr("Jeu de règles enregistré."))}), &["name"]),
         tool("simulate_rules", tr("Simuler un rangement"), true, tr("Montre où irait chaque photo selon un jeu de règles, sans rien toucher : conflits, disques absents, photos non classées. Un RAW, son JPEG et leurs XMP vont ensemble."), json!({
             "name": s(tr("Jeu de règles enregistré.")),
             "rule_set": crate::sort::schema(),
@@ -176,6 +230,7 @@ pub fn definitions() -> Value {
             "photo_ids": ids,
             "turn": {"type": "string", "enum": ["left", "right", "half", "keep"], "description": tr("keep : inscrit dans le fichier la rotation déjà faite dans l'app.")},
         }), &["photo_ids", "turn"]),
+        tool("write_notes_to_files", tr("Proposer d'écrire les notes dans les photos"), false, tr("Propose d'écrire étoiles, couleurs et mots-clés dans les fichiers JPEG, HEIC et DNG, pour Lightroom. Seulement pour les types que l'utilisateur a activés dans ses préférences. Il accepte ou refuse dans l'app ; undo_operation rend chaque fichier d'avant."), json!({"photo_ids": ids}), &["photo_ids"]),
         tool("find_duplicates", tr("Chercher les doublons"), true, tr("Cherche les photos identiques ou ressemblantes, sans rien toucher. Tourne en arrière-plan : rappelle-le sans argument pour lire l'avancement et les groupes. Dans chaque groupe, la première photo est celle qu'il est conseillé de garder."), json!({
             "start": {"type": "boolean", "description": tr("Lancer une nouvelle recherche.")},
             "folder_id": int(tr("Dossier, sous-dossiers compris (id de get_library).")),
@@ -212,6 +267,7 @@ pub fn definitions() -> Value {
             "text": s(tr("Valeur de {text}, texte libre.")),
             "replace": {"type": "boolean", "description": tr("Remplacer le préréglage de ce nom. Sans cela, un nom déjà pris est refusé.")},
         }), &["name"]),
+        tool("delete_frame_preset", tr("Proposer de supprimer un cadre"), false, tr("Propose de mettre un préréglage de cadre à la Corbeille. L'utilisateur accepte ou refuse dans l'app."), json!({"name": s(tr("Nom du préréglage."))}), &["name"]),
         tool("make_frames", tr("Proposer des cadres"), false, tr("Propose de créer une image encadrée par photo, dans un dossier. L'utilisateur accepte ou refuse dans l'app ; frames_status donne la réponse. Ce sont de nouveaux fichiers : aucun fichier existant n'est remplacé."), json!({
             "photo_ids": ids,
             "preset": s(tr("Préréglage ou modèle (list_frame_presets) ; polaroid si absent.")),
@@ -223,6 +279,25 @@ pub fn definitions() -> Value {
             "use_raw_exif": {"type": "boolean", "description": tr("Si la photo n'a plus ses informations de prise de vue, reprend celles du RAW de même nom.")},
         }), &["photo_ids"]),
         tool("frames_status", tr("Suivre les cadres"), true, tr("Réponse de l'utilisateur, avancement et fichiers créés par le dernier export de cadres."), json!({}), &[]),
+        tool("get_preferences", tr("Voir les préférences"), true, tr("Préférences de l'app qu'un agent peut changer, et ce que l'utilisateur permet aux agents."), json!({}), &[]),
+        tool("set_preferences", tr("Changer des préférences"), false, tr("Change la langue, le thème, le tri ou l'affichage. La réponse donne les anciennes valeurs. Ce que les agents ont le droit de faire ne se change que dans l'app, par l'utilisateur."), json!({
+            "language": {"type": "string", "enum": Lang::all().map(Lang::code).collect::<Vec<_>>()},
+            "theme": {"type": "string", "enum": ["dark", "light", "system"]},
+            "sort": {"type": "string", "enum": ["taken", "name", "rating", "added"]},
+            "descending": {"type": "boolean", "description": tr("Tri décroissant.")},
+            "thumbnail_size": {"type": "integer", "minimum": 90, "maximum": 480},
+            "group_raw_jpeg": {"type": "boolean", "description": tr("Grouper chaque RAW et son JPEG dans une pile")},
+            "auto_advance": {"type": "boolean", "description": tr("Toujours passer à la photo suivante après une note")},
+            "filmstrip": {"type": "boolean"},
+            "filter_bar": {"type": "boolean"},
+        }), &[]),
+        tool("list_activity", tr("Voir l'activité des agents"), true, tr("Ce que les agents ont fait, du plus récent au plus ancien : outil, photos, réponse de l'utilisateur, avancement, et si l'action peut encore s'annuler."), json!({
+            "mine": {"type": "boolean", "description": tr("Seulement les actions de cette connexion.")},
+            "offset": int(tr("Actions à sauter, pour lire la suite.")),
+            "limit": int(tr("Actions à renvoyer, 30 si absent, 200 au plus.")),
+        }), &[]),
+        tool("undo_action", tr("Annuler une action"), false, tr("Annule une action d'agent, même si d'autres ont suivi. Ce que l'utilisateur a changé depuis est gardé. Si des fichiers sont concernés, il accepte ou refuse dans l'app."), json!({"action_id": int(tr("Action (id de list_activity)."))}), &["action_id"]),
+        tool("stop_action", tr("Arrêter une action"), false, tr("Arrête un import, un rangement, un export ou une recherche lancé par un agent. Ce qui est fait reste complet."), json!({"action_id": int(tr("Action (id de list_activity)."))}), &["action_id"]),
         tool("undo", tr("Annuler"), false, tr("Annule la dernière modification si elle vient d'un agent."), json!({}), &[]),
     ])
 }
@@ -230,7 +305,7 @@ pub fn definitions() -> Value {
 // --- Exécution -----------------------------------------------------------------------------------
 
 /// Arguments vides acceptés comme absents.
-fn parse<T: DeserializeOwned>(args: &Value) -> Res<T> {
+pub fn parse<T: DeserializeOwned>(args: &Value) -> Res<T> {
     let v = if args.is_null() { json!({}) } else { args.clone() };
     serde_json::from_value(v).map_err(|e| tf!("arguments invalides : {e}", e = e))
 }
@@ -367,16 +442,52 @@ fn named<T: Copy>(list: &[(&str, T)], name: &str) -> Res<T> {
     })
 }
 
-fn flag_code(f: Flag) -> &'static str {
+pub fn flag_code(f: Flag) -> &'static str {
     FLAGS.iter().find(|x| x.1 == f).map_or("none", |x| x.0)
 }
-fn color_code(c: Option<Label>) -> &'static str {
+pub fn color_code(c: Option<Label>) -> &'static str {
     COLORS.iter().find(|x| x.1 == c).map_or("none", |x| x.0)
 }
 
-pub fn call(e: &Engine, name: &str, args: &Value) -> Res<Reply> {
+/// Exécute un outil pour cet agent, si l'utilisateur le permet, et l'inscrit au journal d'activité.
+pub fn call(e: &Engine, who: &Who, name: &str, args: &Value) -> Res<Reply> {
+    let defs = definitions();
+    let def = defs.as_array().and_then(|d| d.iter().find(|t| t["name"] == name)).ok_or_else(|| tf!("Outil inconnu : {nom}", nom = name))?;
+    allow(e, needs(name))?;
+    // Lire ne laisse pas de trace, sauf voir des photos : elles quittent l'app.
+    let seen = matches!(name, "view_photos" | "contact_sheet");
+    let keep = seen || def["annotations"]["readOnlyHint"] != true && name != "undo_action" && name != "stop_action" || name == "find_duplicates" && args["start"] == true;
+    let photos = if keep { serde_json::from_value::<Ids2>(args.clone()).map(|i| i.photo_ids).unwrap_or_default() } else { Vec::new() };
+    e.acting(who, name, def["title"].as_str().unwrap_or(name), &photos, keep, || run(e, who, name, args))
+}
+
+#[derive(Deserialize)]
+struct Ids2 {
+    #[serde(deserialize_with = "ids")]
+    photo_ids: Vec<PhotoId>,
+}
+
+fn run(e: &Engine, who: &Who, name: &str, args: &Value) -> Res<Reply> {
     match name {
         "get_library" => library(e),
+        "get_statistics" => crate::desk::statistics(e),
+        "contact_sheet" => sheet(e, parse(args)?),
+        "get_selection" => crate::desk::selection(e),
+        "show_photos" => crate::desk::show(e, parse(args)?),
+        "add_folder" => crate::desk::add_folder(e, parse(args)?),
+        "remove_folder" => crate::desk::remove_folder(e, parse(args)?),
+        "relocate_folder" => crate::desk::relocate(e, parse(args)?),
+        "refresh_folders" => crate::desk::refresh(e),
+        "forget_missing" => crate::desk::forget(e, parse(args)?),
+        "eject_volume" => crate::desk::eject(e, parse(args)?),
+        "delete_rule_set" => crate::desk::drop_rules(e, parse(args)?),
+        "delete_frame_preset" => crate::desk::drop_frame(e, parse(args)?),
+        "get_preferences" => crate::desk::preferences(e),
+        "set_preferences" => crate::desk::prefer(e, parse(args)?),
+        "list_activity" => crate::desk::activity(e, who, parse(args)?),
+        "undo_action" => crate::desk::undo(e, who, parse(args)?),
+        "stop_action" => crate::desk::stop(e, parse(args)?),
+        "write_notes_to_files" => crate::files::embed(e, parse(args)?),
         "search_photos" => search(e, args),
         "get_photos" => details(e, parse(args)?),
         "view_photos" => view(e, parse(args)?),
@@ -439,7 +550,16 @@ fn library(e: &Engine) -> Res<Reply> {
     }
     let mut list: Vec<&Folder> = lib.folders.values().filter(|f| lib.is_active(f.id)).collect();
     list.sort_by(|a, b| (&a.volume, &a.path).cmp(&(&b.volume, &b.path)));
-    let folders: Vec<Value> = list.iter().map(|f| json!({"id": f.id, "volume_id": f.volume, "path": f.path, "photos": count.get(&f.id).copied().unwrap_or(0)})).collect();
+    let root = |f: &Folder| lib.sources.iter().any(|s| s.active && s.volume == f.volume && s.path == f.path);
+    let folders: Vec<Value> = list.iter().take(MAX_LIST).map(|f| json!({"id": f.id, "volume_id": f.volume, "path": f.path, "photos": count.get(&f.id).copied().unwrap_or(0), "followed": root(f)})).collect();
+    // Les plus utilisés d'abord : une bibliothèque peut en avoir des milliers.
+    let mut words: Vec<(String, usize)> = lib.keywords().into_iter().collect();
+    let all_words = words.len();
+    if all_words > MAX_LIST {
+        words.sort_by_key(|w| std::cmp::Reverse(w.1));
+        words.truncate(MAX_LIST);
+    }
+    let words: Map<String, Value> = words.into_iter().map(|(k, n)| (k, n.into())).collect();
     let used = |v: &str| list.iter().any(|f| f.volume == v);
     let volumes: Vec<Value> = lib.volumes.iter().filter(|(v, _)| used(v)).map(|(id, (name, mount))| json!({"id": id, "name": name, "online": mount.is_some()})).collect();
     let waiting = e.progress().map(|p| p.total.saturating_sub(p.done));
@@ -451,7 +571,9 @@ fn library(e: &Engine) -> Res<Reply> {
         "folders": folders,
         "cameras": cameras,
         "lenses": lenses,
-        "keywords": lib.keywords(),
+        "keywords": words,
+        "folders_not_listed": list.len().saturating_sub(MAX_LIST),
+        "keywords_not_listed": all_words.saturating_sub(MAX_LIST),
         "first_day": days.map(|d| date::iso_day(d.0)),
         "last_day": days.map(|d| date::iso_day(d.1)),
     }))])
@@ -507,13 +629,19 @@ pub fn known(lib: &Library, ids: &[PhotoId]) -> Res<()> {
     if ids.is_empty() {
         return Err(tr("photo_ids est vide").into());
     }
-    if bad.is_empty() { Ok(()) } else { Err(tf!("photos inconnues : {liste}. Rien n'a été fait.", liste = bad.join(", "))) }
+    if bad.is_empty() { Ok(()) } else { {
+        let more = if bad.len() > 20 { ", …" } else { "" };
+        Err(tf!("photos inconnues : {liste}. Rien n'a été fait.", liste = format!("{}{more}", bad[..bad.len().min(20)].join(", "))))
+    } }
 }
 
 fn details(e: &Engine, a: Ids) -> Res<Reply> {
+    if a.photo_ids.len() > MAX_FOUND {
+        return Err(tf!("{n} photos au plus par appel", n = MAX_FOUND));
+    }
     let lib = e.library();
     known(&lib, &a.photo_ids)?;
-    let list: Vec<Value> = a.photo_ids.iter().take(MAX_FOUND).filter_map(|i| lib.get(*i)).map(|p| full(&lib, p)).collect();
+    let list: Vec<Value> = a.photo_ids.iter().filter_map(|i| lib.get(*i)).map(|p| full(&lib, p)).collect();
     Ok(vec![Content::Json(json!({"photos": list}))])
 }
 
@@ -551,19 +679,49 @@ fn full(lib: &Library, p: &Photo) -> Value {
 
 fn view(e: &Engine, a: Ids) -> Res<Reply> {
     known(&e.library(), &a.photo_ids)?;
-    if a.photo_ids.len() > MAX_VIEW {
-        return Err(tf!("{n} photos au plus par appel", n = MAX_VIEW));
-    }
     let side = a.size.unwrap_or(512).clamp(128, 1600);
+    let max = if side > LARGE { 4 } else { MAX_VIEW };
+    if a.photo_ids.len() > max {
+        return Err(tf!("{n} photos au plus par appel à cette taille", n = max));
+    }
     let mut out = Vec::new();
     for id in a.photo_ids {
         let name = e.library().get(id).map(|p| p.name.clone());
         match e.picture(id, side) {
             Ok(j) => out.extend([Content::Json(json!({"id": id, "name": name})), Content::Jpeg(j)]),
-            Err(x) => out.push(Content::Json(json!({"id": id, "name": name, "error": x}))),
+            Err(x) => out.push(Content::Json(json!({"id": id, "name": name, "error": x, "error_code": trouble(e, id)}))),
         }
     }
     Ok(out)
+}
+
+/// Pourquoi une photo ne se lit pas, en un mot.
+fn trouble(e: &Engine, id: PhotoId) -> &'static str {
+    let lib = e.library();
+    match lib.get(id) {
+        Some(p) if lib.is_offline(p) => "offline",
+        Some(p) if p.missing => "missing",
+        _ => "unreadable",
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sheet {
+    #[serde(deserialize_with = "ids")]
+    photo_ids: Vec<PhotoId>,
+    columns: Option<usize>,
+}
+
+fn sheet(e: &Engine, a: Sheet) -> Res<Reply> {
+    known(&e.library(), &a.photo_ids)?;
+    if a.photo_ids.len() > MAX_SHEET {
+        return Err(tf!("{n} photos au plus par appel", n = MAX_SHEET));
+    }
+    let columns = a.columns.unwrap_or(6).clamp(1, 6);
+    let (jpeg, blank) = e.contact_sheet(&a.photo_ids, columns, 256)?;
+    let blank: Vec<Value> = blank.into_iter().map(|id| json!({"id": id, "error_code": trouble(e, id)})).collect();
+    Ok(vec![Content::Json(json!({"rows": a.photo_ids.chunks(columns).collect::<Vec<_>>(), "not_drawn": blank})), Content::Jpeg(jpeg)])
 }
 
 fn mark(e: &Engine, a: Mark) -> Res<Reply> {

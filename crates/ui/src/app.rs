@@ -10,7 +10,7 @@ use crate::textures::Textures;
 use crate::theme;
 use egui::{Context, Event, Key};
 use shelfcraft_core::*;
-use shelfcraft_engine::{Engine, Loaded, OpenError, Options, Request};
+use shelfcraft_engine::{Engine, Loaded, OpenError, Options};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -142,6 +142,13 @@ pub struct App {
     pub recording: Option<Cmd>,
     pub keys_query: String,
     pub agents: crate::agents::Agents,
+    pub activity: crate::activity::Activity,
+    /// « Faire confiance » est coché dans la demande affichée.
+    pub trust: bool,
+    /// Fermer les préférences et montrer le panneau d'activité.
+    pub show_activity: bool,
+    /// Vue à ouvrir dès que la liste demandée par un agent est affichée.
+    pub next: Option<Cmd>,
     pub agent_rows: Vec<crate::agents::Row>,
     pub dialogs: Vec<Dialog>,
     /// Fenêtre d'import ; elle remplace la bibliothèque tant qu'elle est ouverte.
@@ -260,6 +267,10 @@ impl App {
             recording: None,
             keys_query: String::new(),
             agents: Default::default(),
+            activity: Default::default(),
+            trust: false,
+            show_activity: false,
+            next: None,
             agent_rows: Vec::new(),
             dialogs: Vec::new(),
             import: None,
@@ -328,7 +339,8 @@ impl App {
                 {
                     self.scope = Scope::All;
                 }
-                self.photos = lib.view_stacked(&self.scope, &self.filter, self.settings.sort, self.settings.pairs);
+                // Une liste d'agent montre chaque photo, même au fond d'une pile.
+                self.photos = if matches!(self.scope, Scope::List(..)) { lib.view(&self.scope, &self.filter, self.settings.sort) } else { lib.view_stacked(&self.scope, &self.filter, self.settings.sort, self.settings.pairs) };
                 self.place = self.photos.iter().enumerate().map(|(k, id)| (*id, k)).collect();
                 self.view_cost = t.elapsed();
                 self.view_at = Some(Instant::now());
@@ -535,7 +547,7 @@ impl App {
             // Des fichiers vont bouger : on demande, avec leur nombre.
             Cmd::Undo if self.engine.undo_moves_files().is_some() => {
                 if let Some(id) = self.engine.undo_moves_files() {
-                    self.ask_undo_sort(id, false);
+                    self.ask_undo_sort(id, false, 0);
                 }
             }
             Cmd::Undo => match self.engine.undo() {
@@ -996,8 +1008,11 @@ impl eframe::App for App {
         }
         self.tab.free.store(self.dialogs.is_empty() && !self.covered(), Relaxed);
         self.shortcuts(&ctx);
-        self.watch_agents();
+        self.watch_agents(&ctx);
         self.refresh(&ctx);
+        if let Some(c) = self.next.take() {
+            self.run(&ctx, c);
+        }
 
         if self.full {
             self.full_view(ui);
@@ -1033,16 +1048,6 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Demandes des agents qui ont besoin d'un accord.
-    fn watch_agents(&mut self) {
-        for r in self.engine.requests() {
-            match r {
-                Request::UndoOperation(id) => self.ask_undo_sort(id, true),
-                r => self.dialogs.push(Dialog::AgentAsk(r)),
-            }
-        }
-    }
-
     /// Une fenêtre remplace la bibliothèque : ses raccourcis dorment.
     fn covered(&self) -> bool {
         self.import.is_some() || self.sort.is_some() || self.twins.is_some()

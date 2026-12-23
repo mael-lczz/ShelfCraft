@@ -20,12 +20,13 @@ pub enum Pane {
     Keywords,
     Metadata,
     Frame,
+    Activity,
 }
 
 pub type Dock = DockState<Pane>;
 
 impl Pane {
-    pub const PANELS: [Pane; 6] = [Pane::Folders, Pane::Collections, Pane::Rating, Pane::Keywords, Pane::Metadata, Pane::Frame];
+    pub const PANELS: [Pane; 7] = [Pane::Folders, Pane::Collections, Pane::Rating, Pane::Keywords, Pane::Metadata, Pane::Frame, Pane::Activity];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -36,6 +37,7 @@ impl Pane {
             Pane::Keywords => tr("Mots-clés"),
             Pane::Metadata => tr("Métadonnées"),
             Pane::Frame => tr("Cadre"),
+            Pane::Activity => tr("Activité des agents"),
         }
     }
     /// Côté habituel : 0 à gauche, 1 à droite.
@@ -576,6 +578,7 @@ impl App {
             Pane::Keywords => scroll(ui, "keywords", &mut |ui| self.keywords_panel(ui)),
             Pane::Metadata => scroll(ui, "metadata", &mut |ui| self.metadata_panel(ui)),
             Pane::Frame => scroll(ui, "frame", &mut |ui| self.frame_panel(ui)),
+            Pane::Activity => scroll(ui, "activity", &mut |ui| self.activity_panel(ui)),
         }
     }
 }

@@ -11,7 +11,7 @@ use egui::{Align, Align2, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, 
 use shelfcraft_core::rename::{Var, localize};
 use shelfcraft_core::rules::*;
 use shelfcraft_core::*;
-use shelfcraft_engine::{Later, Phase, Sim, SortAsk, SortHow, Status, Totals};
+use shelfcraft_engine::{Later, Phase, Sim, SortAsk, SortHow, Status, Totals, on_behalf};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -77,6 +77,7 @@ pub struct UndoAsk {
     copied: usize,
     kind: OpKind,
     pub agent: bool,
+    act: i64,
 }
 
 #[derive(Default)]
@@ -917,11 +918,11 @@ impl App {
     }
 
     /// Demande avant de remettre les fichiers à leur place.
-    pub fn ask_undo_sort(&mut self, id: i64, agent: bool) {
+    pub fn ask_undo_sort(&mut self, id: i64, agent: bool, act: i64) {
         let (name, kind) = self.engine.library().operations.get(&id).map(|o| (o.name.clone(), o.extra.kind)).unwrap_or_default();
         if kind.rewrites() {
             match self.engine.operation_rewrites(id) {
-                Ok(list) => self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: list.iter().filter(|r| r.done).count(), copied: 0, kind, agent })),
+                Ok(list) => self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: list.iter().filter(|r| r.done).count(), copied: 0, kind, agent, act })),
                 Err(e) => {
                     self.error(tr("Journal des opérations"), e);
                     self.engine.refuse_sort();
@@ -932,7 +933,7 @@ impl App {
         match self.engine.operation_files(id) {
             Ok(files) => {
                 let n = |copy: bool| files.iter().filter(|f| f.done && f.copy == copy).count();
-                self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: n(false), copied: n(true), kind, agent }));
+                self.dialogs.push(Dialog::UndoSort(UndoAsk { id, name, moved: n(false), copied: n(true), kind, agent, act }));
             }
             Err(e) => {
                 self.error(tr("Journal des opérations"), e);
@@ -943,7 +944,11 @@ impl App {
 
     /// `true` : fermer.
     pub fn undo_sort_body(&mut self, ui: &mut Ui, u: &UndoAsk, enter: bool, esc: bool) -> bool {
-        ui.heading(if u.agent { tr("Un agent IA demande ton accord") } else { if u.kind == OpKind::Sort { tr("Annuler ce rangement ?") } else { tr("Annuler cette opération ?") } });
+        if u.agent {
+            self.ask_heading(ui, u.act);
+        } else {
+            ui.heading(if u.kind == OpKind::Sort { tr("Annuler ce rangement ?") } else { tr("Annuler cette opération ?") });
+        }
         ui.label(tf!("« {nom} »", nom = u.name));
         if u.moved > 0 && u.kind != OpKind::Sort {
             ui.label(match u.kind {
@@ -960,6 +965,9 @@ impl App {
         if u.kind == OpKind::Sort || u.kind == OpKind::Trash {
             faint(ui, tr("Les mots-clés, couleurs et collections ajoutés sont retirés. Les notes posées depuis restent."));
         }
+        if u.agent {
+            self.trust_box(ui, u.act);
+        }
         ui.add_space(14.0);
         let mut done = None;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -973,12 +981,13 @@ impl App {
             }
         });
         if done == Some(true) {
-            match self.engine.undo_operation(u.id, u.agent) {
+            match on_behalf(u.act, || self.engine.undo_operation(u.id, u.agent)) {
                 Ok(_) => self.sort_phase = Some(Phase::Running),
                 Err(e) => self.error(tr("Annuler le rangement"), e),
             }
         }
-        if done.is_some() && u.agent {
+        if let Some(yes) = done.filter(|_| u.agent) {
+            self.answered(u.act, yes);
             self.engine.refuse_sort();
         }
         done.is_some()
@@ -1024,7 +1033,7 @@ impl App {
                 if can {
                     let b = Rect::from_center_size(pos2(r.max.x - 40.0, r.center().y), vec2(80.0, 24.0));
                     if label(ui.put(b, egui::Button::new(tr("Annuler…"))), egui::Role::Button, &tf!("Annuler « {nom} »", nom = o.name)).clicked() {
-                        self.ask_undo_sort(o.id, false);
+                        self.ask_undo_sort(o.id, false, 0);
                     }
                 }
                 if resp.clicked() {

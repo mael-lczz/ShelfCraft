@@ -48,7 +48,7 @@ impl Bench {
         // SAFETY: le verrou garantit qu'aucun autre test ne lit l'environnement.
         unsafe { std::env::set_var(HOME_VAR, dir.join("home")) };
         let disks = Arc::new(Disks(Mutex::new(vec![volume("A", &dir.join("disque"))])));
-        let mut b = Bench { dir, disks, engine: None, options: Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000 }, _one: one };
+        let mut b = Bench { dir, disks, engine: None, options: Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full }, _one: one };
         b.open();
         b
     }

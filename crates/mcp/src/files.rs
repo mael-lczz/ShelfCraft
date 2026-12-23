@@ -2,7 +2,7 @@
 //! ce qui touche à un fichier attend l'accord de l'utilisateur dans l'app.
 
 use crate::sort::{keep, waiting};
-use crate::tools::{Content as Out, Reply, Res, brief, ids, known};
+use crate::tools::{Content as Out, Reply, Res, allow, brief, ids, known};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use shelfcraft_core::rules::Clash;
@@ -50,6 +50,23 @@ pub fn rotate(e: &Engine, a: Rotate) -> Res<Reply> {
         t => return Err(tf!("« {nom} » inconnu ; choix : {liste}", nom = t, liste = "left, right, half, keep")),
     };
     e.ask_rewrite(Arc::new(e.plan_rewrite(&RewriteAsk { photos: a.photo_ids, what: What::Rotate(turn) })))?;
+    waiting()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Embed {
+    #[serde(deserialize_with = "ids")]
+    photo_ids: Vec<PhotoId>,
+}
+
+pub fn embed(e: &Engine, a: Embed) -> Res<Reply> {
+    known(&e.library(), &a.photo_ids)?;
+    let kinds = Settings::load().embed;
+    if kinds.is_empty() {
+        return Err(tr("L'utilisateur n'a activé aucun type de fichier pour l'écriture des notes : Préférences › Métadonnées (XMP).").into());
+    }
+    e.ask_rewrite(Arc::new(e.plan_rewrite(&RewriteAsk { photos: a.photo_ids, what: What::Embed(kinds) })))?;
     waiting()
 }
 
@@ -134,6 +151,7 @@ pub fn resolve(e: &Engine, a: Resolve) -> Res<Reply> {
     let job = TrashJob { groups, merge: a.merge.unwrap_or(true) };
     match a.action.as_str() {
         "trash" => {
+            allow(e, Access::Full)?;
             e.ask_trash(job)?;
             waiting()
         }

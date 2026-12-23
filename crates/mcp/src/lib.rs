@@ -6,9 +6,11 @@
 
 pub mod channel;
 pub mod connect;
-mod import;
+mod desk;
 mod files;
 mod frames;
+mod guide;
+mod import;
 mod organize;
 mod server;
 mod sort;
@@ -19,7 +21,7 @@ pub use tools::{Content, Reply};
 
 use std::process::ExitCode;
 use shelfcraft_core::{Platform, Settings, i18n, tf, tr};
-use shelfcraft_engine::{Engine, Options};
+use shelfcraft_engine::{Engine, Options, Who};
 use std::sync::Arc;
 
 /// `ShelfCraft mcp [install|remove|status|--headless]`.
@@ -29,7 +31,7 @@ pub fn cli(args: &[String], sys: Arc<dyn Platform>) -> ExitCode {
     let res = match args.first().map(String::as_str) {
         None => Server::new(channel::Remote.into()).serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string()),
         Some("--headless") => Engine::open(sys, Options::from(&settings), || {}).map_err(|e| e.to_string()).and_then(|e| {
-            Server::new(Box::new(move |name: &str, args: &serde_json::Value| tools::call(&e, name, args)))
+            Server::new(Box::new(move |who: &Who, name: &str, args: &serde_json::Value| tools::call(&e, who, name, args)))
                 .serve(std::io::stdin().lock(), std::io::stdout().lock())
                 .map_err(|e| e.to_string())
         }),

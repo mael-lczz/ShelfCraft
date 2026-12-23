@@ -52,7 +52,7 @@ fn cycle(format: &str) {
 
     // SAFETY: ce fichier ne contient qu'un test, seul à toucher l'environnement.
     unsafe { std::env::set_var(HOME_VAR, dir.join("home")) };
-    let e = Engine::open(Arc::new(Mac), Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000 }, || {}).map_err(|e| e.to_string()).unwrap();
+    let e = Engine::open(Arc::new(Mac), Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Default::default() }, || {}).map_err(|e| e.to_string()).unwrap();
     e.add_source(&first.join("Photos"), false).unwrap();
     wait("indexation", || e.progress().is_none() && e.library().visible().filter(|p| p.ready).count() == 3);
     let id = e.library().visible().next().unwrap().id;

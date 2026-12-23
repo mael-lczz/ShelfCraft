@@ -92,7 +92,7 @@ impl Engine {
             self.inner.mark_dirty(&ids);
             let what = changes.iter().map(Change::label).collect::<Vec<_>>().join(", ");
             let label = if n == 1 { what } else { format!("{what} ({})", tn!(n, "{n} photo", "{n} photos")) };
-            lock(&self.inner.history).push(label, agent, Action::Marks(list));
+            self.inner.record(label, agent, Action::Marks(list));
             if agent {
                 (self.inner.wake)();
             }

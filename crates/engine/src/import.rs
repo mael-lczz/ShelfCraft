@@ -139,11 +139,13 @@ pub struct Ask {
     pub items: Vec<Item>,
     pub options: ImportOptions,
     pub agent: bool,
+    /// Action d'agent qui l'a demandé.
+    pub act: i64,
 }
 
 impl Ask {
     pub fn new(b: &Browse, ids: &HashSet<PhotoId>, options: ImportOptions, agent: bool) -> Ask {
-        Ask { root: b.root.clone(), volume: b.volume.clone(), card: b.card, items: b.pick(ids), options, agent }
+        Ask { root: b.root.clone(), volume: b.volume.clone(), card: b.card, items: b.pick(ids), options, agent, act: 0 }
     }
     /// D'où viennent les photos : la carte, ou le dossier choisi.
     pub fn from(&self) -> String {
@@ -181,6 +183,7 @@ pub struct ImportState {
     /// Pourquoi l'import s'est arrêté.
     pub message: Option<String>,
     pub agent: bool,
+    pub act: i64,
 }
 
 #[derive(Default)]
@@ -507,15 +510,19 @@ fn run(i: &Inner, ask: &Ask, to: (Volume, String), before: &HashSet<PhotoId>) {
         j.index_all(before);
         Ok(())
     };
-    let (n, marks) = (j.found.len(), std::mem::take(&mut j.marks));
+    let (n, marks, photos) = (j.found.len(), std::mem::take(&mut j.marks), j.found.iter().copied().take(5000).collect::<Vec<_>>());
     if !marks.is_empty() {
         let words = tf!("Ajouter {mots}", mots = ask.options.keywords.join(", "));
         let label = format!("{words} ({})", tn!(n, "{n} photo", "{n} photos"));
-        lock(&i.history).push(label, ask.agent, Action::Marks(marks));
+        i.record(label, ask.agent, Action::Marks(marks));
     }
-    let stop = i.cancelled();
+    let phase = if r.is_err() || i.cancelled() { Phase::Stopped } else { Phase::Done };
+    if ask.act != 0 {
+        i.act(ask.act, |a| (a.photos, a.count) = (photos, n));
+    }
+    i.act_over(ask.act, phase, r.as_ref().err().cloned());
     i.state(|s| {
-        s.phase = if r.is_err() || stop { Phase::Stopped } else { Phase::Done };
+        s.phase = phase;
         s.message = r.err();
     });
 }
@@ -564,7 +571,7 @@ impl Engine {
             return Err(busy.into());
         }
         im.asked = None;
-        im.state = Some(ImportState { volume: ask.volume.clone(), dest: root.clone(), mode: ask.options.mode, total: ask.items.len(), agent: ask.agent, ..Default::default() });
+        im.state = Some(ImportState { volume: ask.volume.clone(), dest: root.clone(), mode: ask.options.mode, total: ask.items.len(), agent: ask.agent, act: ask.act, ..Default::default() });
         if let Some(t) = im.thread.take() {
             let _ = t.join();
         }
@@ -575,7 +582,10 @@ impl Engine {
             return Err(e);
         }
         let i = self.inner.clone();
-        let t = std::thread::Builder::new().name("import".into()).spawn(move || run(&i, &ask, to, &before)).map_err(|e| e.to_string());
+        if ask.act != 0 {
+            i.act(ask.act, |a| (a.state, a.label) = (ActState::Running, tf!("Import depuis « {nom} »", nom = ask.from())));
+        }
+        let t = std::thread::Builder::new().name("import".into()).spawn(move || crate::on_behalf(ask.act, || run(&i, &ask, to, &before))).map_err(|e| e.to_string());
         let mut im = lock(&self.inner.imports);
         match t {
             Ok(t) => im.thread = Some(t),
@@ -606,7 +616,7 @@ impl Engine {
         self.inner.confirm.store(on, Ordering::Relaxed);
     }
     /// Un agent propose un import : rien ne commence sans l'accord de l'utilisateur.
-    pub fn ask_import(&self, ask: Ask) -> Result<(), String> {
+    pub fn ask_import(&self, mut ask: Ask) -> Result<(), String> {
         if !self.inner.confirm.load(Ordering::Relaxed) {
             return Err(tr("L'import demande l'accord de l'utilisateur : ouvre l'app ShelfCraft.").into());
         }
@@ -614,9 +624,14 @@ impl Engine {
         if im.state.as_ref().is_some_and(|s| matches!(s.phase, Phase::Running | Phase::Waiting)) {
             return Err(tr("Un import est déjà en cours, ou attend l'accord de l'utilisateur.").into());
         }
-        im.state = Some(ImportState { phase: Phase::Waiting, volume: ask.volume.clone(), dest: ask.options.dest.clone(), mode: ask.options.mode, total: ask.items.len(), agent: true, ..Default::default() });
+        ask.act = crate::agents::now();
+        im.state = Some(ImportState { phase: Phase::Waiting, volume: ask.volume.clone(), dest: ask.options.dest.clone(), mode: ask.options.mode, total: ask.items.len(), agent: true, act: ask.act, ..Default::default() });
+        let (act, n) = (ask.act, ask.items.len());
         im.asked = Some(ask);
         drop(im);
+        if act != 0 {
+            self.inner.act(act, |a| (a.state, a.count) = (ActState::Waiting, n));
+        }
         (self.inner.wake)();
         Ok(())
     }
@@ -625,11 +640,14 @@ impl Engine {
         lock(&self.inner.imports).asked.take()
     }
     pub fn refuse_import(&self) {
+        let mut act = 0;
         self.inner.state(|s| {
             if s.phase == Phase::Waiting {
                 s.phase = Phase::Refused;
+                act = s.act;
             }
         });
+        self.inner.act_state(act, ActState::Refused);
     }
 }
 

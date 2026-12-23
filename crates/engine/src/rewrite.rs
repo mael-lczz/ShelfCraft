@@ -538,7 +538,7 @@ impl Engine {
             let (cut, any) = (matches!(r, Err(Bad::Cut)), run.op.done > 0);
             run.finish(r);
             if any && !cut {
-                lock(&i.history).push(label, agent, Action::Operation(id));
+                i.record(label, agent, Action::Operation(id));
             }
         })
     }
