@@ -209,12 +209,13 @@ pub struct Start {
 
 /// L'app, ou une page d'explication si le catalogue ne peut pas s'ouvrir.
 pub fn start(cc: &eframe::CreationContext<'_>, s: Start) -> Box<dyn eframe::App> {
+    let platform = s.platform.clone();
     match App::new(&cc.egui_ctx, cc.wgpu_render_state.clone(), s) {
         Ok(mut a) => {
             a.start_agents();
             Box::new(a)
         }
-        Err(e) => Box::new(Blocked(e, Default::default())),
+        Err(e) => Box::new(Blocked(e, crate::care::Rescue::new(platform))),
     }
 }
 

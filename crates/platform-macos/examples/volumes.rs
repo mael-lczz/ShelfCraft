@@ -1,6 +1,11 @@
 //! Liste les volumes montés, et décode un HEIC donné en argument.
-use shelfcraft_core::{Platform, platform::volume_of};
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
 fn main() {
+    use shelfcraft_core::{Platform, platform::volume_of};
     let l = shelfcraft_platform_macos::Mac.volumes();
     l.iter().for_each(|v| println!("{v:?}"));
     if let Some(p) = std::env::args().nth(1) {

@@ -2002,7 +2002,7 @@ fn catalogue_abime() {
             let e = App::new(&cc.egui_ctx, cc.wgpu_render_state.clone(), s).err().unwrap();
             assert!(matches!(e, shelfcraft_engine::OpenError::Broken(_)), "{e}");
             i18n::set_ui(Lang::from_code(lang).unwrap());
-            crate::app::Blocked(e, Default::default())
+            crate::app::Blocked(e, crate::care::Rescue::new(platform()))
         });
         h.run_steps(4);
         if let Ok(d) = std::env::var("SHELFCRAFT_SHOTS") {

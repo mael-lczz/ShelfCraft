@@ -191,16 +191,24 @@ impl App {
 /// Le catalogue ne s'ouvre pas : ses sauvegardes, depuis la page d'explication.
 #[derive(Default)]
 pub struct Rescue {
+    /// Pour l'heure locale.
+    platform: Option<std::sync::Arc<dyn Platform>>,
     list: Option<Vec<Backup>>,
     pick: Option<Backup>,
     error: Option<String>,
 }
 
 impl Rescue {
+    pub fn new(platform: std::sync::Arc<dyn Platform>) -> Rescue {
+        Rescue { platform: Some(platform), ..Default::default() }
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
+        let clock = self.platform.clone();
+        let offset = |t: i64| clock.as_ref().map_or(0, |p| p.local_offset(t));
         let list = self.list.get_or_insert_with(shelfcraft_engine::backups);
         if let Some(b) = self.pick.clone() {
-            match confirm(ui, &b, 0) {
+            match confirm(ui, &b, offset(b.at)) {
                 Some(true) => match restore(&b) {
                     Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                     Err(e) => (self.error, self.pick) = (Some(e), None),
@@ -217,7 +225,7 @@ impl Rescue {
             return faint(ui, tr("Il n'y a aucune sauvegarde. Quitte l'app, puis déplace le fichier « catalogue.sqlite » ailleurs : ShelfCraft en créera un nouveau et relira tes notes dans les fichiers .xmp."));
         }
         section(ui, tr("Sauvegardes"));
-        if let Some(b) = backups(ui, list, |_| 0) {
+        if let Some(b) = backups(ui, list, offset) {
             self.pick = Some(b);
         }
     }
