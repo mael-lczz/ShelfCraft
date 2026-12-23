@@ -132,6 +132,12 @@ fn enfant() {
     if k >= 0 {
         prepare(&dir, &what);
     }
+    // Une deuxième coupure, pendant la reprise, ne doit rien changer non plus.
+    if k == -1 && what.starts_with("import") && dir.join("home/import-en-cours.jsonl").exists() {
+        std::fs::copy(dir.join("home/import-en-cours.jsonl"), dir.join("trace")).unwrap();
+        drop(open(&dir, simple));
+        std::fs::copy(dir.join("trace"), dir.join("home/import-en-cours.jsonl")).unwrap();
+    }
     let e = open(&dir, simple);
     let photos = dir.join("disque/Photos");
     if k >= 0 {

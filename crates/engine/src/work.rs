@@ -78,6 +78,13 @@ impl Queue {
     }
 }
 
+/// Copie réduite, sans dupliquer l'image entière en mémoire.
+fn reduced(x: &Pixels, side: u32) -> Option<Pixels> {
+    let long = x.w.max(x.h).max(1);
+    let scale = |v: u32| (v as u64 * side.min(long) as u64 / long as u64).max(1) as u32;
+    shelfcraft_media::resize(x, [0.0, 0.0, 1.0, 1.0], scale(x.w), scale(x.h)).ok()
+}
+
 pub fn run(i: &Inner) {
     let mut q = lock(&i.queue);
     while !i.stopped() {
@@ -182,7 +189,7 @@ impl Inner {
             Job::Large(id, side) => match self.large(id, side) {
                 Ok((x, keep)) => {
                     // L'écran d'abord ; l'aperçu se range ensuite.
-                    let small = keep.map(|print| (print, shelfcraft_media::shrink(x.clone(), PREVIEW)));
+                    let small = keep.and_then(|print| Some((print, reduced(&x, PREVIEW)?)));
                     self.send(Loaded::Large(id, side, Ok(x)));
                     if let Some((print, x)) = small
                         && let Ok(j) = shelfcraft_media::encode_thumb(&x, 85)

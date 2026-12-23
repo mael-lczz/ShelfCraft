@@ -46,6 +46,11 @@ fn path() -> PathBuf {
     settings::data_dir().join("import-en-cours.jsonl")
 }
 
+/// Trace mise de côté pendant la reprise : un nouvel import peut commencer la sienne.
+fn aside() -> PathBuf {
+    settings::data_dir().join("import-a-reprendre.jsonl")
+}
+
 pub struct Trace(Option<File>);
 
 impl Trace {
@@ -85,9 +90,10 @@ impl Inner {
     /// Après une coupure : finit de nommer ce qui était copié, efface les copies inachevées, inscrit
     /// les photos arrivées. Un disque débranché remet cela à plus tard.
     pub fn recover_import(&self) {
-        let Ok(text) = std::fs::read_to_string(path()) else { return };
+        let _ = std::fs::rename(path(), aside());
+        let Ok(text) = std::fs::read_to_string(aside()) else { return };
         let mut lines = text.lines().map_while(|l| serde_json::from_str::<Line>(l).ok());
-        let Some(Line::Start(mut s)) = lines.next() else { return drop(std::fs::remove_file(path())) };
+        let Some(Line::Start(mut s)) = lines.next() else { return drop(std::fs::remove_file(aside())) };
         let (mut dirs, mut names, mut fresh) = (HashSet::new(), Vec::new(), Vec::new());
         for l in lines {
             match l {
@@ -130,8 +136,9 @@ impl Inner {
         let ask = Ask { root: s.root.clone(), volume: Volume { uuid: s.volume.clone(), name: s.from.clone(), mount: s.root.clone(), ..Default::default() }, card: false, items: Vec::new(), options: s.options.clone(), agent: s.agent, act: 0 };
         let done = self.read().imported.iter().filter(|(_, i)| **i == s.import).map(|(p, _)| *p).collect();
         Job::resume(self, &ask, (volume, s.to.1.clone()), s.import, s.at, fresh, done);
-        let _ = std::fs::remove_file(path());
         self.save_now(Vec::new());
+        self.step();
+        let _ = std::fs::remove_file(aside());
         if s.done < s.total {
             *lock(&self.interrupted) = Some(*s);
         }

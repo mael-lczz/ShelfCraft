@@ -176,7 +176,9 @@ fn deplacer_sur_le_meme_disque_puis_annuler() {
     let mut b = Bench::new("meme");
     b.fill();
     let before = b.tree();
-    let s = b.sim(set(Mode::First, vec![rule(Act::Move(to("A", "rangé")))]));
+    // Un Mac ne distingue pas « rangé » et « Rangé », qui existe déjà ; Linux, si.
+    let folder = if cfg!(target_os = "linux") { "Rangé" } else { "rangé" };
+    let s = b.sim(set(Mode::First, vec![rule(Act::Move(to("A", folder)))]));
     assert_eq!(b.tree(), before, "simuler ne touche à rien");
     let t = s.totals();
     assert_eq!((s.lines.len(), t.moved, t.numbered), (3, 6, 1), "{s:#?}");

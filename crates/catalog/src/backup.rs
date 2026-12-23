@@ -168,7 +168,7 @@ pub fn restore_if_asked() -> Option<Result<(), String>> {
         let now = path();
         let tmp = now.with_extension("retour");
         std::fs::copy(&from, &tmp).map_err(io)?;
-        std::fs::File::open(&tmp).and_then(|f| f.sync_all()).map_err(io)?;
+        std::fs::File::options().write(true).open(&tmp).and_then(|f| f.sync_all()).map_err(io)?;
         // L'ancien catalogue part avec son journal : il reste restaurable.
         let aside = with_logs(&fresh(ASIDE));
         for (a, b) in with_logs(&now).iter().zip(&aside).rev() {
