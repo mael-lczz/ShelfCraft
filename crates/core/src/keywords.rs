@@ -32,6 +32,19 @@ pub fn flat(list: &[String]) -> Vec<String> {
     list.iter().flat_map(|p| p.split(SEP)).filter(|l| seen.insert(fold(l))).map(String::from).collect()
 }
 
+/// Donne chaque niveau des mots-clés d'une photo, une fois : « Lieu », « Lieu|Paris ».
+pub fn levels<'a>(list: &'a [String], mut f: impl FnMut(&'a str)) {
+    for (n, k) in list.iter().enumerate() {
+        for e in k.match_indices(SEP).map(|(i, _)| i).chain([k.len()]) {
+            let level = &k[..e];
+            // Un niveau partagé avec un mot-clé précédent est déjà donné.
+            if !list[..n].iter().any(|o| o.strip_prefix(level).is_some_and(|r| r.is_empty() || r.starts_with(SEP))) {
+                f(level);
+            }
+        }
+    }
+}
+
 /// `k` est `parent` ou se trouve dessous ; un niveau seul suffit (« Paris » trouve « Lieu|Paris »).
 pub fn under(k: &str, parent: &str) -> bool {
     let (k, p) = (format!("|{}|", fold(k)), format!("|{}|", fold(parent)));

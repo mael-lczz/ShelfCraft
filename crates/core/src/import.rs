@@ -75,7 +75,7 @@ impl Default for ImportPrefs {
 }
 
 /// Une copie à faire.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImportOptions {
     pub mode: ImportMode,
     pub dest: PathBuf,

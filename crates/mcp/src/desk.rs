@@ -228,6 +228,20 @@ pub fn prefer(e: &Engine, a: Prefs) -> Res<Reply> {
     Ok(vec![Out::Json(json!({"changed": true, "previous": old}))])
 }
 
+pub fn catalog(e: &Engine) -> Res<Reply> {
+    let c = e.care();
+    let checked = c.checked.as_ref().map(|(at, r)| json!({"date": date::iso(*at), "healthy": r.is_ok(), "problem": r.as_ref().err()}));
+    let list: Vec<Value> = e.backups().iter().map(|b| json!({"date": date::iso(b.at), "photos": b.photos, "bytes": b.bytes, "replaced_by_a_restore": b.aside})).collect();
+    Ok(vec![Out::Json(json!({
+        "busy": c.busy,
+        "last_check": checked,
+        "last_backup_error": c.saved.and_then(Result::err),
+        "backups": list,
+        "thumbnail_cache_bytes": e.cache_size(),
+        "thumbnails_to_rebuild": e.refilling(),
+    }))])
+}
+
 // --- Activité ------------------------------------------------------------------------------------
 
 #[derive(Deserialize)]

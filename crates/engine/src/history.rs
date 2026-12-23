@@ -2,6 +2,7 @@
 
 use crate::organize::Kept;
 use shelfcraft_core::*;
+use std::sync::Arc;
 
 /// Au-delà, les plus anciennes étapes sont oubliées.
 const MAX: usize = 500;
@@ -38,7 +39,8 @@ pub struct Step {
 
 #[derive(Default)]
 pub struct History {
-    pub steps: Vec<Step>,
+    /// Partagées : une étape peut porter les notes de 100 000 photos.
+    pub steps: Vec<Arc<Step>>,
     /// Étapes en vigueur ; les suivantes peuvent être rétablies.
     pub done: usize,
     pub rev: u64,
@@ -59,20 +61,20 @@ impl History {
         let lost: Vec<i64> = self.steps.drain(self.done..).map(|s| s.by).filter(|b| *b != 0).collect();
         self.dropped.extend(lost);
         self.last += 1;
-        self.steps.push(Step { id: self.last, by, undoes, label, agent, when: date::now(), action });
+        self.steps.push(Arc::new(Step { id: self.last, by, undoes, label, agent, when: date::now(), action }));
         if self.steps.len() > MAX {
             self.steps.remove(0);
         }
         self.done = self.steps.len();
         self.rev += 1;
     }
-    pub fn back(&mut self) -> Option<Step> {
+    pub fn back(&mut self) -> Option<Arc<Step>> {
         let s = self.steps.get(self.done.checked_sub(1)?)?.clone();
         self.done -= 1;
         self.rev += 1;
         Some(s)
     }
-    pub fn forward(&mut self) -> Option<Step> {
+    pub fn forward(&mut self) -> Option<Arc<Step>> {
         let s = self.steps.get(self.done)?.clone();
         self.done += 1;
         self.rev += 1;
@@ -136,6 +138,6 @@ impl History {
         }
     }
     pub fn last(&self) -> Option<&Step> {
-        self.steps.get(self.done.checked_sub(1)?)
+        self.steps.get(self.done.checked_sub(1)?).map(|s| &**s)
     }
 }

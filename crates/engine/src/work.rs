@@ -1,6 +1,6 @@
 //! Fils de travail : ce qui est à l'écran d'abord, ses voisines ensuite, l'indexation enfin.
 
-use crate::cache::THUMB;
+use crate::cache::{PREVIEW, Size, THUMB};
 use crate::{Engine, Inner, Progress, lock};
 use shelfcraft_core::*;
 use std::collections::{HashSet, VecDeque};
@@ -18,8 +18,15 @@ pub struct Queue {
     index: VecDeque<PhotoId>,
     pending: HashSet<PhotoId>,
     reread: VecDeque<PhotoId>,
+    /// Vignettes perdues à refaire, quand il n'y a rien d'autre.
+    fill: VecDeque<PhotoId>,
     busy: HashSet<Job>,
 }
+
+/// Fils occupés au plus à refaire des vignettes : le tri garde les autres.
+const FILLERS: usize = 2;
+/// Une photo plus grande que cela est lente à décoder : son aperçu est gardé.
+const HEAVY: u32 = 3000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Job {
@@ -27,6 +34,7 @@ enum Job {
     Thumb(PhotoId),
     Index(PhotoId),
     Reread(PhotoId),
+    Fill(PhotoId),
 }
 
 /// Image prête pour l'interface.
@@ -60,6 +68,12 @@ impl Queue {
                 return Some(Job::Index(id));
             }
         }
+        if self.busy.iter().filter(|j| matches!(j, Job::Fill(_))).count() < FILLERS
+            && let Some(id) = self.fill.pop_front()
+        {
+            self.busy.insert(Job::Fill(id));
+            return Some(Job::Fill(id));
+        }
         None
     }
 }
@@ -86,17 +100,23 @@ pub fn run(i: &Inner) {
     }
 }
 
-/// Range le cache au lancement, puis quand il dépasse sa taille.
+/// Range le cache au lancement, puis quand il dépasse sa taille ; et refait les vignettes perdues.
 pub fn cache_loop(i: &Inner) {
-    let mut first = true;
+    // Disques branchés à la dernière vérification : un retour peut permettre de refaire des vignettes.
+    let mut seen = None;
     while !i.stopped() {
         let max = i.options().cache_mb.max(50) << 20;
-        if first || i.cache.size() > max {
+        let now = i.rewatch.load(Ordering::Relaxed);
+        let fresh = seen != Some(now) || i.refill.swap(false, Ordering::Relaxed);
+        if fresh || i.cache.size() > max {
+            seen = Some(now);
             let lib = i.read();
             let keep = lib.all().iter().filter(|p| lib.is_offline(p)).map(|p| p.print).collect();
             drop(lib);
-            i.cache.trim(max, &keep);
-            first = false;
+            let there = i.cache.trim(max, &keep);
+            if fresh {
+                i.fill(&there, max);
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -129,6 +149,19 @@ impl Inner {
         self.bell.notify_all();
     }
 
+    /// Met en attente les vignettes absentes du cache, tant qu'elles y tiendront.
+    fn fill(&self, there: &HashSet<u64>, max: u64) {
+        let ids: Vec<PhotoId> = {
+            let lib = self.read();
+            lib.visible().filter(|p| p.ready && !p.missing && p.error.is_none() && p.print != 0 && !there.contains(&p.print) && !lib.is_offline(p)).map(|p| p.id).collect()
+        };
+        // Taille moyenne d'une vignette, ou 40 Ko si le cache est vide.
+        let one = self.cache.size().checked_div(there.len() as u64).unwrap_or(40_000).clamp(20_000, 200_000);
+        let room = (max - max / 10).saturating_sub(self.cache.size()) / one;
+        lock(&self.queue).fill = ids.into_iter().take(room as usize).collect();
+        self.bell.notify_all();
+    }
+
     pub fn send(&self, l: Loaded) {
         let _ = lock(&self.loaded).send(l);
         (self.wake)();
@@ -146,10 +179,21 @@ impl Inner {
                 let r = self.thumb(id);
                 self.send(Loaded::Thumb(id, r));
             }
-            Job::Large(id, side) => {
-                let r = self.large(id, side);
-                self.send(Loaded::Large(id, side, r));
-            }
+            Job::Large(id, side) => match self.large(id, side) {
+                Ok((x, keep)) => {
+                    // L'écran d'abord ; l'aperçu se range ensuite.
+                    let small = keep.map(|print| (print, shelfcraft_media::shrink(x.clone(), PREVIEW)));
+                    self.send(Loaded::Large(id, side, Ok(x)));
+                    if let Some((print, x)) = small
+                        && let Ok(j) = shelfcraft_media::encode_thumb(&x, 85)
+                    {
+                        self.cache.write(Size::Preview, print, &j);
+                    }
+                }
+                Err(e) => self.send(Loaded::Large(id, side, Err(e))),
+            },
+            // Seulement pour le cache : l'écran la demandera s'il en a besoin.
+            Job::Fill(id) => drop(self.thumb(id)),
         }
     }
 
@@ -158,6 +202,7 @@ impl Inner {
         match job {
             Job::Thumb(id) => self.send(Loaded::Thumb(id, Err(e()))),
             Job::Large(id, side) => self.send(Loaded::Large(id, side, Err(e()))),
+            Job::Fill(_) => {}
             Job::Index(id) | Job::Reread(id) => self.update(vec![id], |p| {
                 p.ready = true;
                 p.error = Some(e());
@@ -188,14 +233,14 @@ impl Inner {
         let mut pixels = None;
         match &probe {
             Err(e) => error = Some(e.clone()),
-            Ok(_) if self.cache.read(print).is_some() && !visible() => {}
+            Ok(_) if self.cache.has(Size::Thumb, print) && !visible() => {}
             Ok(i) => match shelfcraft_media::load(&path, p.kind, i, THUMB, &*self.sys) {
                 Ok(x) => {
                     let x = shelfcraft_media::shrink(x, THUMB);
                     if let Ok(j) = shelfcraft_media::encode_thumb(&x, 85)
                         && print != 0
                     {
-                        self.cache.write(print, &j);
+                        self.cache.write(Size::Thumb, print, &j);
                     }
                     pixels = Some(x);
                 }
@@ -204,6 +249,7 @@ impl Inner {
         }
         let embedded = probe.as_ref().ok().and_then(|i| i.xmp.as_deref()).and_then(|x| shelfcraft_media::xmp::parse(x).ok());
         self.read_sidecar(id, embedded);
+        self.step();
         let mut lib = self.write();
         let shot = probe.ok().map(|i| {
             let mut s = i.shot;
@@ -243,7 +289,7 @@ impl Inner {
     /// Vignette du cache, refaite depuis la photo si le système l'a effacée.
     pub fn thumb(&self, id: PhotoId) -> Result<Pixels, String> {
         let print = self.read().get(id).map_or(0, |p| p.print);
-        if let Some(j) = self.cache.read(print)
+        if let Some(j) = self.cache.read(Size::Thumb, print)
             // `false` : déjà dans l'espace de l'écran.
             && let Ok(x) = shelfcraft_media::decode_jpeg(&j, false)
         {
@@ -253,7 +299,7 @@ impl Inner {
         if print != 0
             && let Ok(j) = shelfcraft_media::encode_thumb(&x, 85)
         {
-            self.cache.write(print, &j);
+            self.cache.write(Size::Thumb, print, &j);
         }
         Ok(x)
     }
@@ -267,11 +313,28 @@ impl Inner {
     }
 
     /// Assez grande pour `side`, et pas beaucoup plus : la mémoire de la carte graphique est comptée.
-    fn large(&self, id: PhotoId, side: u32) -> Result<Pixels, String> {
+    /// Renvoie aussi l'empreinte sous laquelle garder un aperçu, si cela vaut la peine.
+    fn large(&self, id: PhotoId, side: u32) -> Result<(Pixels, Option<u64>), String> {
+        let (print, heavy, away) = {
+            let lib = self.read();
+            let p = lib.get(id).ok_or(tr("Photo inconnue."))?;
+            let whole = p.shot.preview.0.max(p.shot.preview.1);
+            // Sur un disque qui peut partir, l'aperçu servira quand il ne sera plus là.
+            let volume = lib.folders.get(&p.folder).map(|f| f.volume.as_str()).unwrap_or_default();
+            let removable = lock(&self.mounted).iter().any(|m| m.volume.uuid == volume);
+            (p.print, whole > HEAVY || p.kind == Kind::Heic || removable, lib.is_offline(p) || p.missing)
+        };
+        let kept = || self.cache.read(Size::Preview, print).and_then(|j| shelfcraft_media::decode_jpeg(&j, false).ok());
+        if (away || heavy && side <= PREVIEW)
+            && let Some(x) = kept()
+        {
+            return Ok((x, None));
+        }
         let x = self.decode(id, side)?;
         // Jusqu'à deux fois trop grande, la carte graphique la réduit sans perte visible : le temps
         // gagné ici se voit à chaque changement de photo.
-        Ok(if x.w.max(x.h) as f32 > side as f32 * 2.0 { shelfcraft_media::shrink(x, side) } else { x })
+        let x = if x.w.max(x.h) as f32 > side as f32 * 2.0 { shelfcraft_media::shrink(x, side) } else { x };
+        Ok((x, (heavy && print != 0 && !self.cache.has(Size::Preview, print)).then_some(print)))
     }
 }
 
@@ -312,6 +375,11 @@ impl Engine {
         self.inner.done.store(0, Ordering::Relaxed);
     }
 
+    /// Vignettes qui restent à refaire, quand le cache a été vidé.
+    pub fn refilling(&self) -> usize {
+        lock(&self.inner.queue).fill.len()
+    }
+
     /// Photos dont l'indexation n'est pas faite, hors disques débranchés.
     pub fn unindexed(&self) -> usize {
         let lib = self.inner.read();
@@ -328,7 +396,7 @@ impl Engine {
 
     /// Grande image, tout de suite (mesures).
     pub fn large_now(&self, id: PhotoId, side: u32) -> Result<Pixels, String> {
-        self.inner.large(id, side)
+        self.inner.large(id, side).map(|x| x.0)
     }
 
     /// Planche de vignettes, `columns` par ligne, pour qu'un agent en compare beaucoup d'un coup.
@@ -363,7 +431,7 @@ impl Engine {
     /// JPEG d'au plus `side` pixels, à l'endroit, pour un agent.
     pub fn picture(&self, id: PhotoId, side: u32) -> Result<Vec<u8>, String> {
         let o = self.inner.read().get(id).ok_or(tr("Photo inconnue."))?.orientation();
-        let x = if side <= THUMB { self.inner.thumb(id)? } else { self.inner.decode(id, side).or_else(|_| self.inner.thumb(id))? };
+        let x = if side <= THUMB { self.inner.thumb(id)? } else { self.inner.large(id, side).map(|x| x.0).or_else(|_| self.inner.thumb(id))? };
         shelfcraft_media::encode_thumb(&shelfcraft_media::upright(shelfcraft_media::shrink(x, side), o), 80)
     }
 }

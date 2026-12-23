@@ -79,9 +79,8 @@ impl App {
     pub fn want_large(&mut self, id: PhotoId, side: u32) {
         let lib = self.engine.library();
         let Some(p) = lib.get(id) else { return };
-        if p.missing || lib.is_offline(p) {
-            return;
-        }
+        // Fichier hors d'atteinte : l'aperçu du cache, s'il y en a un.
+        let side = if p.missing || lib.is_offline(p) { side.min(shelfcraft_engine::PREVIEW) } else { side };
         let whole = p.shot.preview.0.max(p.shot.preview.1);
         let print = p.print;
         drop(lib);

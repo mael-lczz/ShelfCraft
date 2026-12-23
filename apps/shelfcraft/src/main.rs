@@ -34,6 +34,10 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "mcp") {
         return shelfcraft_mcp::cli(&args[1..], platform().0);
     }
+    // Relancée par elle-même après une restauration : l'ancienne fenêtre finit de se fermer.
+    if args.iter().any(|a| a == "--attendre") {
+        shelfcraft_ui::wait_for_catalog();
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

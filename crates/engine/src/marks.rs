@@ -69,27 +69,31 @@ impl Engine {
                 c => c.clone(),
             })
             .collect();
-        let mut lib = self.inner.write();
         let mut list = Vec::new();
-        for id in ids {
-            let Some(p) = lib.get(*id) else { continue };
-            let new = changes.iter().fold(p.marks.clone(), |m, c| c.apply(p, m, lib.synced.get(id)));
-            if new != p.marks {
-                list.push((*id, p.marks.clone(), new));
+        for part in ids.chunks(crate::CHUNK) {
+            let mut lib = self.inner.write();
+            let start = list.len();
+            for id in part {
+                let Some(p) = lib.get(*id) else { continue };
+                let new = changes.iter().fold(p.marks.clone(), |m, c| c.apply(p, m, lib.synced.get(id)));
+                if new != p.marks {
+                    list.push((*id, p.marks.clone(), new));
+                }
             }
-        }
-        for (id, _, new) in &list {
-            if let Some(p) = lib.get_mut(*id) {
-                p.marks = new.clone();
-                p.unsaved = true;
+            for (id, _, new) in &list[start..] {
+                if let Some(p) = lib.get_mut(*id) {
+                    p.marks = new.clone();
+                    p.unsaved = true;
+                }
             }
+            drop(lib);
+            let done: Vec<PhotoId> = list[start..].iter().map(|l| l.0).collect();
+            self.inner.save_photos(&done);
+            self.inner.mark_dirty(&done);
+            self.inner.breathe(ids.len());
         }
-        drop(lib);
         let n = list.len();
         if n > 0 {
-            let ids: Vec<PhotoId> = list.iter().map(|l| l.0).collect();
-            self.inner.save_photos(&ids);
-            self.inner.mark_dirty(&ids);
             let what = changes.iter().map(Change::label).collect::<Vec<_>>().join(", ");
             let label = if n == 1 { what } else { format!("{what} ({})", tn!(n, "{n} photo", "{n} photos")) };
             self.inner.record(label, agent, Action::Marks(list));

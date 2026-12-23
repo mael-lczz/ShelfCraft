@@ -3738,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "eframe",
  "egui",
@@ -3751,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-catalog"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -3760,7 +3760,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "dirs",
  "serde",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-engine"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blake3",
  "image",
@@ -3787,7 +3787,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-frames"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "avif-serialize",
  "harfrust 0.15.0",
@@ -3804,7 +3804,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-mcp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -3819,7 +3819,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-media"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -3833,7 +3833,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-platform-macos"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blake3",
  "image",
@@ -3853,7 +3853,7 @@ dependencies = [
 
 [[package]]
 name = "shelfcraft-ui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blake3",
  "eframe",
@@ -5258,7 +5258,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "image",
  "resvg",

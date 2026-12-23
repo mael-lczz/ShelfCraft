@@ -30,6 +30,20 @@ pub fn menu_entries(ui: &mut Ui, entries: &[Entry], run: &mut Option<Cmd>) {
     }
 }
 
+/// Mots-clés des photos choisies, avec le nombre de photos qui les portent.
+#[derive(Default)]
+pub struct Words {
+    key: Option<crate::compute::WordsKey>,
+    list: std::collections::BTreeMap<String, usize>,
+    count: usize,
+}
+
+impl Words {
+    pub fn set(&mut self, key: crate::compute::WordsKey, list: std::collections::BTreeMap<String, usize>, count: usize) {
+        *self = Words { key: Some(key), list, count };
+    }
+}
+
 impl App {
     fn cmd_button(&mut self, ui: &mut Ui, icon: &str, size: f32, active: bool, cmd: Cmd) {
         let sc = commands::shortcut_text(&cmd);
@@ -233,7 +247,11 @@ impl App {
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         } else {
-            let n = if self.facets.total > 0 { self.engine.unindexed() } else { 0 };
+            let left = self.engine.refilling();
+            if left > 0 {
+                faint(ui, &tn!(left, "{n} vignette à refaire", "{n} vignettes à refaire"));
+            }
+            let n = self.facets.unready;
             if n > 0 && ui.link(RichText::new(tn!(n, "Indexer {n} photo en attente", "Indexer {n} photos en attente")).size(12.0)).clicked() {
                 self.engine.resume_index();
             }
@@ -551,20 +569,34 @@ impl App {
         });
     }
 
+    /// Recalculés quand la sélection ou les notes changent, pas à chaque image ; à côté pour une grosse
+    /// sélection, et les précédents restent affichés en attendant.
+    fn words_of_selection(&mut self) -> (std::collections::BTreeMap<String, usize>, usize) {
+        let rev = self.engine.library().rev;
+        let alone = matches!(self.mode, Mode::Compare | Mode::Survey);
+        let key = (rev, self.active, alone, self.selected.len(), self.selected.first().copied(), self.selected.last().copied());
+        if self.words.key != Some(key) && !self.view_pending() {
+            let chosen = || self.selected.iter().copied().collect::<Vec<PhotoId>>();
+            if !alone && self.selected.len() > crate::marks::MANY {
+                if !self.worker.waiting[3] {
+                    let ids = chosen();
+                    self.worker.ask(crate::compute::Ask::Words(key, ids));
+                }
+            } else {
+                let ids = if alone { self.active.into_iter().collect() } else { chosen() };
+                let (list, n) = crate::compute::words(&self.engine, &ids);
+                self.words.set(key, list, n);
+            }
+        }
+        (self.words.list.clone(), self.words.count)
+    }
+
     pub fn keywords_panel(&mut self, ui: &mut Ui) {
         if self.active.is_none() {
             return faint(ui, tr("Aucune photo choisie."));
         }
         // Mots de la sélection, avec le nombre de photos qui les portent.
-        let mut words: std::collections::BTreeMap<String, usize> = Default::default();
-        let chosen = self.targets();
-        let n = chosen.len();
-        {
-            let lib = self.engine.library();
-            for k in chosen.iter().filter_map(|i| lib.get(*i)).flat_map(|p| &p.marks.keywords) {
-                *words.entry(k.clone()).or_default() += 1;
-            }
-        }
+        let (words, n) = self.words_of_selection();
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -633,7 +665,7 @@ impl App {
             self.add_keywords(&ui.ctx().clone(), &t);
             e.request_focus();
         }
-        let n = self.targets().len();
+        let n = self.words.count;
         if n > 1 {
             faint(ui, &tn!(n, "Pour la photo choisie", "Pour les {n} photos choisies"));
         }

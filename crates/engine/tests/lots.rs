@@ -91,7 +91,7 @@ impl Bench {
     }
     fn open(&mut self) {
         self.engine = None;
-        let o = Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full };
+        let o = Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full, backups: 3 };
         self.engine = Some(Engine::open(self.disks.clone(), o, || {}).map_err(|e| e.to_string()).unwrap());
     }
     fn e(&self) -> &Engine {
@@ -242,6 +242,37 @@ fn tourner_dans_les_fichiers() {
     b.undo(op);
     assert_eq!(b.photos(), before, "à l'octet près, dates comprises");
     assert_eq!(look(&b), [(1, None), (1, None), (6, None), (1, None), (1, None)]);
+}
+
+/// Un parcours des dossiers pendant l'écriture ne prend pas nos copies provisoires pour des restes :
+/// elles portent la date, ancienne, de la photo.
+#[test]
+fn parcours_pendant_l_ecriture() {
+    let b = Bench::new("parcours");
+    let names: Vec<String> = (0..30).map(|k| format!("P{k:02}.jpg")).collect();
+    for (k, n) in names.iter().enumerate() {
+        b.jpeg(&format!("A/Vrac/{n}"), &picture(300, 200, k as u32), 90, Some(exif(1, None)));
+        let f = std::fs::File::options().write(true).open(b.dir.join("A/Vrac").join(n)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(90 * 86_400)).unwrap();
+    }
+    b.index("A/Vrac", names.len());
+    let plan = b.e().plan_rewrite(&RewriteAsk { photos: names.iter().map(|n| b.id(n)).collect(), what: What::Rotate(Turn::Right) });
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                b.e().rescan();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            b.e().apply_rewrite(&plan, false).unwrap();
+            b.wait("rotation", |e| !e.sorting());
+            assert_eq!(b.e().sort_state().unwrap().errors, []);
+        }));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        r.unwrap();
+    });
 }
 
 #[test]

@@ -3,6 +3,7 @@
 mod bench;
 mod bundle;
 mod icons;
+mod library;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,8 @@ const USAGE: &str = "\
 Usage : cargo xtask <commande>
 
   bench <dossier>              mesure l'indexation et la loupe
+  library <photos> <dossier> <nombre>
+                               remplit un dossier de copies de vraies photos, pour les mesures
   icons                        régénère PNG, ICO et ICNS depuis les SVG de assets/app-icon
   bundle                       construit dist/ShelfCraft.app (macOS)
   render <svg> <png> <taille>  rasterise un SVG carré (aperçu)";
@@ -23,6 +26,7 @@ fn main() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         ["bench", dir] => bench::run(Path::new(dir)),
+        ["library", from, to, n] => library::run(Path::new(from), Path::new(to), n),
         ["icons"] => icons::run(),
         ["bundle"] => bundle::run(),
         ["render", svg, png, size] => render(svg, png, size),

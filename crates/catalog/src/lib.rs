@@ -1,7 +1,9 @@
 //! Catalogue SQLite : ce que ShelfCraft sait des photos. Les photos elles-mêmes n'y sont pas.
 #![forbid(unsafe_code)]
 
-use rusqlite::{Connection, OpenFlags, Transaction, params};
+pub mod backup;
+
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, params};
 use shelfcraft_core::*;
 use std::path::{Path, PathBuf};
 
@@ -92,6 +94,8 @@ pub enum OpenError {
     Newer(i64),
     /// Une autre fenêtre de ShelfCraft l'utilise déjà.
     Busy,
+    /// Fichier abîmé : une sauvegarde peut le remplacer.
+    Broken(String),
     Other(String),
 }
 
@@ -100,6 +104,7 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::Newer(_) => f.write_str(tr("Ce catalogue vient d'une version plus récente de ShelfCraft. Il n'a pas été modifié : mets l'app à jour pour l'ouvrir.")),
             OpenError::Busy => f.write_str(tr("ShelfCraft est déjà ouvert, et un seul programme à la fois peut utiliser le catalogue.")),
+            OpenError::Broken(e) => f.write_str(&shelfcraft_core::tf!("Le catalogue est abîmé ({e}). Tes photos et leurs fichiers .xmp ne sont pas touchés. Une sauvegarde peut le remplacer.", e = e)),
             OpenError::Other(e) => f.write_str(&shelfcraft_core::tf!("Le catalogue n'a pas pu s'ouvrir : {e}", e = e)),
         }
     }
@@ -107,7 +112,10 @@ impl std::fmt::Display for OpenError {
 
 impl From<rusqlite::Error> for OpenError {
     fn from(e: rusqlite::Error) -> Self {
-        OpenError::Other(e.to_string())
+        match e.sqlite_error_code() {
+            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => OpenError::Broken(e.to_string()),
+            _ => OpenError::Other(e.to_string()),
+        }
     }
 }
 

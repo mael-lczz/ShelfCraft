@@ -22,6 +22,7 @@ pub enum Cmd {
     Frames,
     ExportFrames,
     Rescan,
+    Catalog,
     SaveMetadata,
     Reveal,
     ForgetMissing,
@@ -266,7 +267,7 @@ pub fn bindable() -> Vec<Cmd> {
     v.extend(crate::docks::Pane::PANELS.map(Pane));
     v.extend((0..BUILTIN.len()).map(Space));
     v.extend([SaveSpace, ResetSpace, NewCollection, NewSmart, NewSet, ExportCollections, ImportCollections, Stack, Unstack, StackToggle, StackCover, StacksOpen, StacksClose, Pairs]);
-    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, RenameFiles, RotateFiles, EmbedNotes, Duplicates, Frames, ExportFrames, Rescan, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
+    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, RenameFiles, RotateFiles, EmbedNotes, Duplicates, Frames, ExportFrames, Rescan, Catalog, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
     v.extend(SortKey::ALL.map(Sort));
     v.push(SortReverse);
     v
@@ -287,6 +288,7 @@ pub fn label(cmd: &Cmd) -> String {
         Cmd::Frames => tr("Cadres"),
         Cmd::ExportFrames => tr("Exporter les cadres…"),
         Cmd::Rescan => tr("Actualiser les dossiers"),
+        Cmd::Catalog => tr("Catalogue et sauvegardes…"),
         Cmd::SaveMetadata => tr("Enregistrer les métadonnées"),
         Cmd::Reveal => tr("Montrer dans le Finder"),
         Cmd::ForgetMissing => tr("Oublier les photos manquantes…"),
@@ -400,7 +402,7 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
         spaces.push(Entry::Sub(tr("Supprimer un espace").into(), own));
     }
     vec![
-        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::SortFiles), i(Cmd::MoveTo), i(Cmd::RenameFiles), i(Cmd::Duplicates), i(Cmd::Operations), Sep, i(Cmd::Frames), i(Cmd::ExportFrames), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::NewCollection), i(Cmd::NewSmart), i(Cmd::NewSet), i(Cmd::ExportCollections), i(Cmd::ImportCollections), Sep, i(Cmd::SaveMetadata), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
+        (Top::File, tr("Fichier"), vec![i(Cmd::Import), i(Cmd::Imports), Sep, i(Cmd::SortFiles), i(Cmd::MoveTo), i(Cmd::RenameFiles), i(Cmd::Duplicates), i(Cmd::Operations), Sep, i(Cmd::Frames), i(Cmd::ExportFrames), Sep, i(Cmd::AddFolder), i(Cmd::Rescan), Sep, i(Cmd::NewCollection), i(Cmd::NewSmart), i(Cmd::NewSet), i(Cmd::ExportCollections), i(Cmd::ImportCollections), Sep, i(Cmd::SaveMetadata), i(Cmd::Catalog), Sep, i(Cmd::Reveal), i(Cmd::ForgetMissing)]),
         (Top::Edit, tr("Édition"), vec![step(Cmd::Undo, &st.undo), step(Cmd::Redo, &st.redo), Sep, i(Cmd::SelectAll), i(Cmd::Deselect), Sep, i(Cmd::Search)]),
         (
             Top::Photo,

@@ -892,6 +892,12 @@ impl Engine {
         self.inner.fuse.store(n, Ordering::Relaxed);
     }
 
+    /// Essais seulement : le programme s'arrête d'un coup après `n` étapes.
+    #[doc(hidden)]
+    pub fn die_after(&self, n: i64) {
+        self.inner.bomb.store(n, Ordering::Relaxed);
+    }
+
     /// Une demande d'agent attend l'accord de l'utilisateur.
     pub fn ask_sort(&self, sim: Arc<Sim>) -> Result<(), String> {
         let state = SortState { name: sim.name.clone(), kind: sim.kind, phase: Phase::Waiting, agent: true, total: sim.lines.len(), ..Default::default() };

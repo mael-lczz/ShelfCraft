@@ -63,7 +63,7 @@ fn carte_exfat() {
     let _clean = Clean(dir.clone(), vec![dir.join("CARTE"), dir.join("PETIT")]);
     // SAFETY: ce fichier ne contient qu'un test, seul à toucher l'environnement.
     unsafe { std::env::set_var(HOME_VAR, dir.join("home")) };
-    let options = Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full };
+    let options = Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full, backups: 3 };
     let e = Engine::open(Arc::new(Mac), options, || {}).map_err(|e| e.to_string()).unwrap();
     let card = {
         let c = disk(&dir, "CARTE", "60m");

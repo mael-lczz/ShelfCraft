@@ -32,7 +32,7 @@ pub fn run(dir: &Path) -> Result {
 }
 
 fn measure(dir: &Path) -> Result {
-    let e = Engine::open(system(), Options { xmp: XmpMode::Manual, french_labels: false, cache_mb: 20_000, access: Access::Full }, || {}).map_err(|e| e.to_string())?;
+    let e = Engine::open(system(), Options { xmp: XmpMode::Manual, french_labels: false, cache_mb: 20_000, access: Access::Full, backups: 3 }, || {}).map_err(|e| e.to_string())?;
     let start = Instant::now();
     e.add_source(dir, false)?;
     // Comme l'app : les photos du haut de la grille sont demandées dès qu'elles sont connues.

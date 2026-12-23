@@ -51,7 +51,7 @@ fn par_le_canal_de_l_app() {
     assert_eq!(hello["result"]["serverInfo"]["name"], "shelfcraft");
     let list = s.message(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["get_library", "get_statistics", "search_photos", "get_photos", "view_photos", "contact_sheet", "get_selection", "show_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "add_folder", "remove_folder", "relocate_folder", "refresh_folders", "forget_missing", "list_volumes", "read_volume", "import_photos", "import_status", "eject_volume", "list_rule_sets", "save_rule_set", "delete_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "simulate_rename", "rotate_files", "write_notes_to_files", "find_duplicates", "resolve_duplicates", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "delete_frame_preset", "make_frames", "frames_status", "get_preferences", "set_preferences", "list_activity", "undo_action", "stop_action", "undo"], "liste relue à la main : tout ce qui touche aux fichiers demande un accord");
+    assert_eq!(names, ["get_library", "get_statistics", "search_photos", "get_photos", "view_photos", "contact_sheet", "get_selection", "show_photos", "mark_photos", "list_collections", "edit_collection", "fill_collection", "delete_collection", "stack_photos", "save_metadata", "add_folder", "remove_folder", "relocate_folder", "refresh_folders", "forget_missing", "list_volumes", "read_volume", "import_photos", "import_status", "eject_volume", "list_rule_sets", "save_rule_set", "delete_rule_set", "simulate_rules", "simulate_move", "read_simulation", "apply_simulation", "simulate_rename", "rotate_files", "write_notes_to_files", "find_duplicates", "resolve_duplicates", "list_operations", "undo_operation", "list_frame_presets", "preview_frame", "save_frame_preset", "delete_frame_preset", "make_frames", "frames_status", "get_preferences", "set_preferences", "catalog_status", "back_up_catalog", "list_activity", "undo_action", "stop_action", "undo"], "liste relue à la main : tout ce qui touche aux fichiers demande un accord");
     // Un outil qui modifie quelque chose n'est jamais permis en lecture seule, et l'inverse.
     for t in list["result"]["tools"].as_array().unwrap() {
         let read = t["annotations"]["readOnlyHint"] == true;
@@ -376,6 +376,17 @@ fn droits_et_activite(s: &mut Server, engine: &Arc<Engine>, ids: &[Value], dir: 
     assert!(call(s, "write_notes_to_files", json!({"photo_ids": [ids[0]]})).is_err(), "aucun type activé");
     assert!(call(s, "set_preferences", json!({"agent_access": "full"})).is_err(), "un agent ne change pas ses droits");
     assert_eq!(call(s, "get_preferences", json!({})).unwrap()[0]["agent_access"], "full");
+    call(s, "back_up_catalog", json!({})).unwrap();
+    let t = Instant::now();
+    let c = loop {
+        let c = call(s, "catalog_status", json!({})).unwrap().remove(0);
+        if c["busy"] == false {
+            break c;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!((c["backups"].as_array().map(Vec::len), c["last_backup_error"].is_null()), (Some(1), true), "{c}");
     // Le journal survit à la fermeture : il est dans le catalogue.
     engine.flush();
     engine.can_confirm(false);

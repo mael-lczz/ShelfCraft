@@ -48,7 +48,7 @@ impl Bench {
         // SAFETY: le verrou garantit qu'aucun autre test ne lit l'environnement.
         unsafe { std::env::set_var(HOME_VAR, dir.join("home")) };
         let disks = Arc::new(Disks(Mutex::new(vec![volume("A", &dir.join("disque"))])));
-        let mut b = Bench { dir, disks, engine: None, options: Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full }, _one: one };
+        let mut b = Bench { dir, disks, engine: None, options: Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full, backups: 3 }, _one: one };
         b.open();
         b
     }
@@ -658,4 +658,91 @@ fn collections_piles_et_recherche() {
     assert_eq!(b.e().unstack(&[ids[0], jpg], false), 2);
     assert_eq!(stacked(&b, true).len(), 6);
     assert_eq!(originals(&p), before);
+}
+
+/// Noms avec accents et émojis, chemins très longs, fichiers vides ou coupés, XMP illisibles.
+#[test]
+fn fichiers_bizarres() {
+    let b = Bench::new("bizarres");
+    let p = b.photos();
+    let long = "très long nom de dossier avec des accents éèà ".repeat(4);
+    let deep: PathBuf = (0..4).map(|k| format!("{k} {}", long.trim())).collect();
+    let names = ["Été à Noël.jpg", "e\u{301}te\u{301}.jpg", "🦔🎉 photo 👨‍👩‍👧.JPG", " espace au début.jpg", "deux..points.jpg", "guillemet\"et'apostrophe.jpg", "日本語.jpg", "sans fin .jpg", "100%_#&?.jpg"];
+    for (k, n) in names.iter().enumerate() {
+        b.jpeg(&format!("Drôles de noms 🎈/{n}"), k as u8 * 20);
+    }
+    b.jpeg(deep.join("au fond.jpg").to_str().unwrap(), 250);
+    let whole = std::fs::read(p.join("Drôles de noms 🎈/日本語.jpg")).unwrap();
+    std::fs::write(p.join("vide.jpg"), b"").unwrap();
+    std::fs::write(p.join("vide.RW2"), b"").unwrap();
+    std::fs::write(p.join("coupée.jpg"), &whole[..whole.len() / 3]).unwrap();
+    std::fs::write(p.join("coupé.CR2"), b"II*\0\x10\0\0\0CR\x02\0").unwrap();
+    let bad: [&[u8]; 4] = [b"", b"<x:xmpmeta", b"\xff\xfe\0\0", b"pas du XML du tout"];
+    for (k, x) in bad.iter().enumerate() {
+        b.jpeg(&format!("xmp{k}.jpg"), 100 + k as u8);
+        std::fs::write(p.join(format!("xmp{k}.xmp")), x).unwrap();
+    }
+    let before = originals(&p);
+    b.e().add_source(&p, false).unwrap();
+    b.indexed(names.len() + 1 + 4 + bad.len());
+    let lib = b.e().library();
+    let odd = ["vide.jpg", "vide.RW2", "coupé.CR2", "coupée.jpg"];
+    assert!(lib.visible().all(|p| p.error.is_none() || odd.contains(&p.name.as_str())));
+    assert!(odd[..3].iter().all(|n| lib.visible().any(|p| p.name == *n && p.error.is_some())));
+    let ids: Vec<PhotoId> = lib.visible().map(|p| p.id).collect();
+    drop(lib);
+    // Noter tout : chaque nom étrange reçoit son XMP, un XMP illisible n'est pas écrasé.
+    b.e().mark(&ids, &Change::Rating(4), false);
+    b.e().save_metadata_now();
+    for n in names {
+        let x = p.join("Drôles de noms 🎈").join(format!("{}.xmp", n.rsplit_once('.').unwrap().0));
+        assert_eq!(rating(x), 4, "{n}");
+    }
+    assert_eq!(rating(p.join(deep).join("au fond.xmp")), 4);
+    for (k, x) in bad.iter().enumerate().skip(1) {
+        assert_eq!(std::fs::read(p.join(format!("xmp{k}.xmp"))).unwrap(), *x, "XMP illisible remplacé");
+    }
+    assert_eq!(originals(&p), before);
+    // Rangées ailleurs, puis remises : les noms reviennent tels quels.
+    let e = b.e();
+    let some: Vec<PhotoId> = ids.iter().copied().filter(|i| e.path(*i).unwrap().starts_with(p.join("Drôles de noms 🎈"))).collect();
+    let how = shelfcraft_engine::SortHow::Folders(vec![(some.clone(), p.join("Rangé 🗂"))], Default::default());
+    let sim = Arc::new(e.simulate(&shelfcraft_engine::SortAsk { name: "x".into(), photos: some, how }).unwrap());
+    let op = e.apply_sort(sim, false).unwrap();
+    b.wait("rangement", |e| !e.sorting());
+    assert_eq!(e.sort_state().unwrap().errors, []);
+    assert_eq!(std::fs::read_dir(p.join("Rangé 🗂")).unwrap().count(), names.len() * 2);
+    e.undo_operation(op, false).unwrap();
+    b.wait("retour", |e| !e.sorting());
+    assert_eq!(originals(&p), before);
+}
+
+/// Le cache vidé se refait tout seul ; l'aperçu d'un disque débranché reste visible en grand.
+#[test]
+fn cache_refait_et_apercu_hors_ligne() {
+    let b = Bench::new("cache");
+    let p = b.photos();
+    for k in 0..6u8 {
+        b.jpeg(&format!("p{k}.jpg"), k * 40);
+    }
+    // Assez grande pour être lente à décoder : son aperçu est gardé.
+    image::RgbImage::from_fn(3600, 2400, |x, y| image::Rgb([x as u8, y as u8, 9])).save(p.join("grande.jpg")).unwrap();
+    b.e().add_source(&p, false).unwrap();
+    b.indexed(7);
+    let count = |d: &str| std::fs::read_dir(b.dir.join("home/cache").join(d)).into_iter().flatten().flatten().flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten()).count();
+    assert_eq!((count("vignettes"), count("apercus")), (7, 0));
+    let big = b.id("grande.jpg");
+    let large = |e: &Engine, w: u32| e.loaded().iter().any(|l| matches!(l, Loaded::Large(_, _, Ok(x)) if x.w == w));
+    b.e().request(vec![(big, 3600)], Vec::new(), HashSet::new());
+    b.wait("grande image", |e| large(e, 3600));
+    b.wait("aperçu", |_| count("apercus") == 1);
+    b.e().clear_cache().unwrap();
+    b.wait("vignettes refaites", |e| count("vignettes") == 7 && e.refilling() == 0);
+    b.e().request(vec![(big, 3600)], Vec::new(), HashSet::new());
+    b.wait("aperçu refait", |_| count("apercus") == 1);
+    b.disks.0.lock().unwrap().clear();
+    b.wait("débranché", |e| e.path(big).is_none());
+    b.e().loaded();
+    b.e().request(vec![(big, 2048)], Vec::new(), HashSet::new());
+    b.wait("aperçu hors ligne", |e| large(e, 2048));
 }

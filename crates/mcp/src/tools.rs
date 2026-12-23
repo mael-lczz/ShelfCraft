@@ -42,9 +42,9 @@ fn tool(name: &str, title: &str, read_only: bool, description: &str, properties:
 pub fn needs(name: &str) -> Access {
     match name {
         "get_library" | "get_statistics" | "search_photos" | "get_photos" | "view_photos" | "contact_sheet" | "get_selection" | "list_collections" | "list_volumes" | "read_volume" | "import_status" | "list_rule_sets" | "simulate_rules" | "simulate_move" | "simulate_rename" | "read_simulation"
-        | "find_duplicates" | "list_operations" | "list_frame_presets" | "preview_frame" | "frames_status" | "get_preferences" | "list_activity" => Access::Read,
+        | "find_duplicates" | "list_operations" | "list_frame_presets" | "preview_frame" | "frames_status" | "get_preferences" | "list_activity" | "catalog_status" => Access::Read,
         "mark_photos" | "edit_collection" | "fill_collection" | "delete_collection" | "stack_photos" | "save_metadata" | "save_rule_set" | "delete_rule_set" | "save_frame_preset" | "delete_frame_preset" | "show_photos" | "add_folder" | "remove_folder" | "relocate_folder" | "refresh_folders" | "forget_missing"
-        | "set_preferences" | "undo" | "undo_action" | "stop_action" => Access::Marks,
+        | "set_preferences" | "back_up_catalog" | "undo" | "undo_action" | "stop_action" => Access::Marks,
         // Rejeter des doublons n'est qu'un drapeau : `files::resolve` vérifie la Corbeille.
         "resolve_duplicates" => Access::Marks,
         _ => Access::Full,
@@ -291,6 +291,8 @@ pub fn definitions() -> Value {
             "filmstrip": {"type": "boolean"},
             "filter_bar": {"type": "boolean"},
         }), &[]),
+        tool("catalog_status", tr("Voir l'état du catalogue"), true, tr("Dernière vérification du catalogue, sauvegardes gardées, et taille du cache des vignettes."), json!({}), &[]),
+        tool("back_up_catalog", tr("Sauvegarder le catalogue"), false, tr("Vérifie le catalogue et en garde une copie : utile avant un gros travail. Revenir à une sauvegarde se fait dans l'app, par l'utilisateur."), json!({}), &[]),
         tool("list_activity", tr("Voir l'activité des agents"), true, tr("Ce que les agents ont fait, du plus récent au plus ancien : outil, photos, réponse de l'utilisateur, avancement, et si l'action peut encore s'annuler."), json!({
             "mine": {"type": "boolean", "description": tr("Seulement les actions de cette connexion.")},
             "offset": int(tr("Actions à sauter, pour lire la suite.")),
@@ -484,6 +486,11 @@ fn run(e: &Engine, who: &Who, name: &str, args: &Value) -> Res<Reply> {
         "delete_frame_preset" => crate::desk::drop_frame(e, parse(args)?),
         "get_preferences" => crate::desk::preferences(e),
         "set_preferences" => crate::desk::prefer(e, parse(args)?),
+        "catalog_status" => crate::desk::catalog(e),
+        "back_up_catalog" => {
+            e.back_up();
+            Ok(vec![Content::Json(json!({"status": "running", "note": tr("catalog_status donne le résultat.")}))])
+        }
         "list_activity" => crate::desk::activity(e, who, parse(args)?),
         "undo_action" => crate::desk::undo(e, who, parse(args)?),
         "stop_action" => crate::desk::stop(e, parse(args)?),

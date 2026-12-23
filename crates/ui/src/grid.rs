@@ -9,6 +9,9 @@ use egui::{Align2, Color32, Mesh, Painter, Panel, Rect, ScrollArea, Sense, Shape
 use shelfcraft_core::settings::XmpMode;
 use shelfcraft_core::*;
 
+/// Vignettes demandées d'avance, au plus : moins que ce que la carte graphique garde.
+const AHEAD: usize = 120;
+
 /// Dessine une texture à l'endroit dans `r`.
 pub fn paint_photo(p: &Painter, id: egui::TextureId, r: Rect, o: Orientation) {
     let mut m = Mesh::with_texture(id);
@@ -99,10 +102,18 @@ impl App {
                 let r = Rect::from_min_size(pos2(area.min.x + pad + col as f32 * side, y), vec2(side - pad, row - pad));
                 self.cell(ui, r, c, foot);
             }
-            // Une ligne d'avance de chaque côté.
-            let near = first.saturating_sub(2) * self.columns..((last + 2) * self.columns).min(self.photos.len());
-            for c in self.cells(near) {
-                self.want_thumb(&c);
+            // Des lignes d'avance, surtout du côté où l'on va, et d'autant plus que l'on va vite.
+            let speed = (view.min.y - self.drift.0) / row;
+            self.drift = (view.min.y, if speed.abs() > 0.001 { self.drift.1 * 0.7 + speed * 0.3 } else { self.drift.1 * 0.9 });
+            let most = (AHEAD / self.columns).max(2);
+            let ahead = (2 + (self.drift.1.abs() * 30.0) as usize).min(most);
+            let (up, down) = if self.drift.1 < -0.01 { (ahead, 1) } else if self.drift.1 > 0.01 { (1, ahead) } else { (2, 2) };
+            let (n, cols) = (self.photos.len(), self.columns);
+            let below = (last * cols).min(n)..((last + down) * cols).min(n);
+            let above = first.saturating_sub(up) * cols..(first * cols).min(n);
+            // Les plus proches de l'écran d'abord.
+            for c in self.cells(below).iter().chain(self.cells(above).iter().rev()) {
+                self.want_thumb(c);
             }
         });
         ui.data_mut(|d| d.insert_temp(offset_id, out.state.clamped_offset().y));

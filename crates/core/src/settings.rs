@@ -49,6 +49,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Taille maximale du cache, en Mo.
     pub cache_mb: u64,
+    /// Sauvegardes du catalogue que l'on garde.
+    pub backups: usize,
     pub xmp: XmpMode,
     /// Noms français des couleurs dans les XMP (Lightroom en français).
     pub french_labels: bool,
@@ -99,6 +101,7 @@ impl Default for Settings {
             lang: None,
             theme: Theme::Dark,
             cache_mb: 5000,
+            backups: 7,
             xmp: XmpMode::Auto,
             french_labels: false,
             auto_advance: false,

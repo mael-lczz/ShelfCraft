@@ -213,14 +213,14 @@ impl Browse {
         let make = || {
             let path = p.path();
             let print = if p.print != 0 { p.print } else { shelfcraft_media::fingerprint(&path).unwrap_or(0) };
-            if let Some(x) = i.cache.read(print).and_then(|j| shelfcraft_media::decode_jpeg(&j, false).ok()) {
+            if let Some(x) = i.cache.read(crate::cache::Size::Thumb, print).and_then(|j| shelfcraft_media::decode_jpeg(&j, false).ok()) {
                 return Ok(x);
             }
             let x = shelfcraft_media::shrink(shelfcraft_media::load(&path, p.kind, &shelfcraft_media::probe(&path, p.kind)?, THUMB, &*i.sys)?, THUMB);
             if print != 0
                 && let Ok(j) = shelfcraft_media::encode_thumb(&x, 85)
             {
-                i.cache.write(print, &j);
+                i.cache.write(crate::cache::Size::Thumb, print, &j);
             }
             Ok(x)
         };

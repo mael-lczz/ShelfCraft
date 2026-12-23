@@ -41,6 +41,9 @@ pub enum Dialog {
     /// Un agent demande une action qui a besoin d'un accord ; et l'action d'où vient la demande.
     AgentAsk(Request, i64),
     UndoAll(crate::activity::UndoAll),
+    Catalog(crate::care::CareView),
+    /// Un import coupé net peut reprendre.
+    Resume(Box<shelfcraft_engine::Interrupted>),
 }
 
 impl App {
@@ -55,7 +58,7 @@ impl App {
         let width = match &d {
             Dialog::Settings(_) => max.min(760.0),
             Dialog::Collection(c) if matches!(c.content, shelfcraft_core::Content::Smart(_)) => max.min(640.0),
-            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_) | Request::Rewrite(_) | Request::Trash(_), _) | Dialog::Rewrite(_) | Dialog::Trash(_) => max.min(620.0),
+            Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_) | Request::Rewrite(_) | Request::Trash(_), _) | Dialog::Rewrite(_) | Dialog::Trash(_) | Dialog::Catalog(_) => max.min(620.0),
             _ => max.min(430.0),
         };
         let mut close = esc;
@@ -260,6 +263,8 @@ impl App {
                         close = true;
                     }
                 }
+                Dialog::Catalog(v) => close |= self.care_body(ui, v, enter),
+                Dialog::Resume(i) => close |= self.resume_body(ui, i, enter),
                 Dialog::UndoAll(u) => close |= self.undo_all_body(ui, u, enter),
                 Dialog::UndoSort(u) => close |= self.undo_sort_body(ui, u, enter, esc),
                 Dialog::Operations(j) => {

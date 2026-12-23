@@ -9,6 +9,8 @@ use crate::settings::Page;
 use crate::textures::Textures;
 use crate::theme;
 use egui::{Context, Event, Key};
+use crate::compute::{self, Answer, Ask, Look, Shown, Worker};
+use shelfcraft_core::ids::IdMap;
 use shelfcraft_core::*;
 use shelfcraft_engine::{Engine, Loaded, OpenError, Options};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -69,6 +71,8 @@ pub struct Facets {
     pub recent: usize,
     pub imports: HashMap<i64, usize>,
     pub unsaved: usize,
+    /// Pas encore indexées, et qui pourraient l'être.
+    pub unready: usize,
     /// Notes faites pendant que le disque était débranché.
     pub waiting: usize,
     pub cameras: BTreeMap<Arc<str>, usize>,
@@ -92,7 +96,18 @@ pub struct App {
     /// Dates en cours de saisie dans la barre de filtres.
     pub dates: [String; 2],
     pub photos: Vec<PhotoId>,
-    pub place: HashMap<PhotoId, usize>,
+    pub place: IdMap<usize>,
+    pub worker: Worker,
+    /// Au-delà de ce nombre de photos, les calculs se font à côté.
+    pub big: usize,
+    view_key: u64,
+    /// Mots-clés de la sélection, et ce dont ils dépendent.
+    pub words: crate::panels::Words,
+    /// Défilement de la grille : place précédente, et lignes par image, lissées.
+    pub drift: (f32, f32),
+    pub told_restore: bool,
+    /// Un gros changement de notes est en cours, à côté.
+    heavy: Arc<AtomicBool>,
     view_rev: u64,
     view_at: Option<Instant>,
     view_cost: Duration,
@@ -199,7 +214,7 @@ pub fn start(cc: &eframe::CreationContext<'_>, s: Start) -> Box<dyn eframe::App>
             a.start_agents();
             Box::new(a)
         }
-        Err(e) => Box::new(Blocked(e)),
+        Err(e) => Box::new(Blocked(e, Default::default())),
     }
 }
 
@@ -218,6 +233,7 @@ impl App {
         let c = ctx.clone();
         let engine = Arc::new(Engine::open(s.platform, Options::from(&settings), move || c.request_repaint())?);
         engine.can_confirm(true);
+        let worker = Worker::start(&engine, ctx);
         for f in &s.folders {
             let _ = engine.add_source(f, false);
         }
@@ -231,7 +247,14 @@ impl App {
             filter: Filter::default(),
             dates: Default::default(),
             photos: Vec::new(),
-            place: HashMap::new(),
+            place: IdMap::default(),
+            worker,
+            big: compute::BIG,
+            view_key: 0,
+            words: Default::default(),
+            drift: (0.0, 0.0),
+            told_restore: false,
+            heavy: Default::default(),
             view_rev: 0,
             view_at: None,
             view_cost: Duration::ZERO,
@@ -322,70 +345,124 @@ impl App {
 
     // --- Vue -------------------------------------------------------------------------------------
 
-    /// Recalcule la liste affichée. Pendant l'indexation, pas plus de quelques fois par seconde.
+    /// Tient à jour la liste affichée et les compteurs. Pendant l'indexation, pas plus de quelques fois
+    /// par seconde ; dans une grosse bibliothèque, le calcul se fait à côté.
     fn refresh(&mut self, ctx: &Context) {
-        let lib = self.engine.library();
-        let rev = lib.rev;
+        for a in self.worker.answers() {
+            match a {
+                Answer::View(v) => self.show_view(v),
+                Answer::Facets(f) => self.facets = f,
+                Answer::Counts(c) => self.counts = c,
+                Answer::Words(key, list, n) => self.words.set(key, list, n),
+            }
+        }
+        // Des milliers de notes se posent à côté : relire toute la bibliothèque en même temps ferait
+        // attendre l'écran. La liste suit dès que c'est fini.
+        if self.heavy.load(Relaxed) {
+            return ctx.request_repaint_after(Duration::from_millis(30));
+        }
+        let engine = self.engine.clone();
+        let lib = engine.library();
+        let (rev, big) = (lib.rev, lib.len() > self.big);
         if self.stale || rev != self.view_rev {
             let wait = Duration::from_millis(150).max(self.view_cost * 12);
-            let since = self.view_at.map(|t| t.elapsed());
-            if !self.stale && since.is_some_and(|s| s < wait) {
+            if !self.stale && self.view_at.is_some_and(|t| t.elapsed() < wait) {
                 ctx.request_repaint_after(wait);
-            } else {
-                let t = Instant::now();
-                let old = self.active.and_then(|a| self.place.get(&a)).copied();
+            } else if !self.worker.waiting[0] {
                 if let Scope::Collection(id) = self.scope
                     && lib.collection(id).is_none()
                 {
                     self.scope = Scope::All;
                 }
-                // Une liste d'agent montre chaque photo, même au fond d'une pile.
-                self.photos = if matches!(self.scope, Scope::List(..)) { lib.view(&self.scope, &self.filter, self.settings.sort) } else { lib.view_stacked(&self.scope, &self.filter, self.settings.sort, self.settings.pairs) };
-                self.place = self.photos.iter().enumerate().map(|(k, id)| (*id, k)).collect();
-                self.view_cost = t.elapsed();
-                self.view_at = Some(Instant::now());
-                self.view_rev = rev;
-                self.stale = false;
-                let place = &self.place;
-                self.selected.retain(|i| place.contains_key(i));
-                if self.active.is_none_or(|a| !place.contains_key(&a)) {
-                    // La photo active vient de sortir du filtre : la suivante prend sa place.
-                    let next = old.and_then(|k| self.photos.get(k.min(self.photos.len().saturating_sub(1)))).or(self.photos.first()).copied();
-                    let keep = next.filter(|_| self.selected.is_empty()).or_else(|| self.selected.first().copied()).or(next);
-                    self.active = keep;
-                    self.anchor = keep;
-                    self.selected.extend(keep);
-                    self.reveal = [true; 2];
+                self.view_key += 1;
+                let look = Look { scope: self.scope.clone(), filter: self.filter.clone(), sort: self.settings.sort, pairs: self.settings.pairs };
+                if big {
+                    self.worker.ask(Ask::View(self.view_key, look));
+                    (self.view_rev, self.view_at) = (rev, Some(Instant::now()));
+                } else {
+                    let v = compute::view(&lib, self.view_key, &look).placed();
+                    self.show_view(v);
                 }
+                self.stale = false;
             }
         }
+        let albums: Vec<(CollectionId, bool)> = lib.collections.values().map(|c| (c.id, c.content == Content::Album)).chain([(QUICK, true)]).collect();
+        // Les calculs qui suivent la reprennent eux-mêmes, par paquets : la tenir en plus bloquerait tout.
+        drop(lib);
         let f = &self.facets;
         let wait = Duration::from_millis(400).max(self.view_cost * 40);
-        if f.at.is_none() || f.rev != rev {
+        if (f.at.is_none() || f.rev != rev) && !self.worker.waiting[1] {
             if f.at.is_some_and(|t| t.elapsed() < wait) {
                 ctx.request_repaint_after(wait);
+            } else if big {
+                self.worker.ask(Ask::Facets);
+                self.worker.ask(Ask::Counts);
             } else {
-                self.facets = facets(&lib);
-                self.counting = lib.collections.keys().copied().chain([QUICK]).collect();
-                self.counts.retain(|id, _| *id == QUICK || lib.collections.contains_key(id));
+                self.facets = facets(&engine);
+                self.counting = albums.iter().map(|a| a.0).collect();
+                self.counts.retain(|id, _| albums.iter().any(|a| a.0 == *id));
             }
         }
         // Les albums tout de suite ; un seul calcul plus long par image.
         while let Some(id) = self.counting.pop() {
-            let n = match lib.collection(id).map(|c| c.content) {
-                None => continue,
-                Some(Content::Album) => lib.members.get(&id).map_or(0, |m| m.iter().filter(|i| lib.get(**i).is_some_and(|p| lib.is_active(p.folder))).count()),
-                _ => {
-                    let ok = lib.in_collection(id);
-                    lib.visible().filter(|p| ok(p)).count()
-                }
-            };
+            let Some(n) = compute::count(&engine, id) else { continue };
             self.counts.insert(id, n);
-            if lib.collections.get(&id).is_some_and(|c| c.content != Content::Album) {
+            if albums.contains(&(id, false)) {
                 ctx.request_repaint();
                 break;
             }
         }
+    }
+
+    /// Affiche une liste calculée. Ce qui n'y est plus quitte la sélection.
+    fn show_view(&mut self, v: Shown) {
+        if v.key != self.view_key {
+            return;
+        }
+        let old = self.active.and_then(|a| self.place.get(&a)).copied();
+        // Une note ne change souvent rien à la liste : la sélection n'a pas à être revue.
+        let same = v.photos == self.photos;
+        (self.photos, self.place, self.view_cost, self.view_rev) = (v.photos, v.place, v.cost, v.rev);
+        self.view_at = Some(Instant::now());
+        let place = &self.place;
+        if !same {
+            self.selected.retain(|i| place.contains_key(i));
+        }
+        if self.active.is_none_or(|a| !place.contains_key(&a)) {
+            // La photo active vient de sortir du filtre : la suivante prend sa place.
+            let next = old.and_then(|k| self.photos.get(k.min(self.photos.len().saturating_sub(1)))).or(self.photos.first()).copied();
+            let keep = next.filter(|_| self.selected.is_empty()).or_else(|| self.selected.first().copied()).or(next);
+            self.active = keep;
+            self.anchor = keep;
+            self.selected.extend(keep);
+            self.reveal = [true; 2];
+        }
+    }
+
+    /// Fait un gros changement de notes sans arrêter l'affichage.
+    pub fn beside(&mut self, ctx: &Context, f: impl FnOnce(&Engine) + Send + 'static) {
+        let (e, busy, ctx) = (self.engine.clone(), self.heavy.clone(), ctx.clone());
+        busy.store(true, Relaxed);
+        let r = std::thread::Builder::new().name("notes".into()).spawn(move || {
+            /// Même après une panique, l'affichage reprend.
+            struct Done(Arc<AtomicBool>, Context);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.store(false, Relaxed);
+                    self.1.request_repaint();
+                }
+            }
+            let _done = Done(busy, ctx);
+            f(&e);
+        });
+        if r.is_err() {
+            self.heavy.store(false, Relaxed);
+        }
+    }
+
+    /// La liste affichée n'est pas encore celle demandée.
+    pub fn view_pending(&self) -> bool {
+        self.stale || self.worker.waiting[0] || self.heavy.load(Relaxed)
     }
 
     /// Change la portée ou les filtres.
@@ -521,6 +598,7 @@ impl App {
                 self.set_full(ctx, false);
                 self.export_frames();
             }
+            Cmd::Catalog => self.open_care(),
             Cmd::Operations => self.dialogs.push(Dialog::Operations(Default::default())),
             Cmd::Rescan => {
                 self.engine.rescan();
@@ -549,6 +627,12 @@ impl App {
                 if let Some(id) = self.engine.undo_moves_files() {
                     self.ask_undo_sort(id, false, 0);
                 }
+            }
+            Cmd::Undo | Cmd::Redo if self.engine.history_weight(cmd == Cmd::Undo) > crate::marks::MANY => {
+                let back = cmd == Cmd::Undo;
+                let l = if back { self.tips.0.clone() } else { self.tips.1.clone() }.unwrap_or_default();
+                self.beside(ctx, move |e| drop(if back { e.undo() } else { e.redo() }));
+                self.toast(if back { tf!("Annulé : {action}", action = l) } else { tf!("Rétabli : {action}", action = l) });
             }
             Cmd::Undo => match self.engine.undo() {
                 Some(l) => self.toast(tf!("Annulé : {action}", action = l)),
@@ -881,7 +965,13 @@ impl App {
     /// Des images demandées ne sont pas encore là.
     #[cfg(test)]
     pub fn pending(&self) -> bool {
-        self.stale || !self.counting.is_empty() || !self.asked.0.is_empty() || !self.asked.1.is_empty() || self.textures.busy() || self.frames.busy()
+        self.view_pending() || self.worker.waiting.contains(&true) || !self.counting.is_empty() || !self.asked.0.is_empty() || !self.asked.1.is_empty() || self.textures.busy() || self.frames.busy()
+    }
+
+    /// Cases à l'écran, ou presque, encore sans vignette.
+    #[cfg(test)]
+    pub fn missing_on_screen(&self) -> usize {
+        self.asked.1.len()
     }
 
     /// Envoie au moteur ce que l'écran vient de demander.
@@ -901,29 +991,47 @@ impl App {
     }
 }
 
-fn facets(lib: &shelfcraft_engine::Library) -> Facets {
-    let mut f = Facets { rev: lib.rev, keywords: lib.keywords(), ..Default::default() };
+/// Compteurs des panneaux. La bibliothèque est rendue entre deux paquets de photos : une note posée
+/// pendant ce temps n'attend pas. Si quelque chose change en route, `rev` le dira et tout sera refait.
+pub fn facets(e: &Engine) -> Facets {
+    let mut f = Facets { rev: e.library().rev, ..Default::default() };
     let mut direct: HashMap<FolderId, usize> = HashMap::new();
-    for p in lib.visible() {
-        *direct.entry(p.folder).or_default() += 1;
-        f.total += 1;
-        f.missing += p.missing as usize;
-        if let Some(i) = lib.imported.get(&p.id) {
-            *f.imports.entry(*i).or_default() += 1;
-        }
-        f.unsaved += p.unsaved as usize;
-        f.waiting += (p.unsaved && lib.is_offline(p)) as usize;
-        if let Some(c) = &p.shot.camera {
-            *f.cameras.entry(c.clone()).or_default() += 1;
-        }
-        if let Some(c) = &p.shot.lens {
-            *f.lenses.entry(c.clone()).or_default() += 1;
-        }
-        f.kinds.entry(p.kind.name()).or_insert((p.kind, 0)).1 += 1;
-        if let Some(t) = p.shot.taken {
-            f.days = Some(f.days.map_or((t, t), |(a, b)| (a.min(t), b.max(t))));
+    let mut words: HashMap<String, usize> = HashMap::new();
+    let mut at = 0;
+    loop {
+        let lib = e.library();
+        let Some(part) = lib.all().get(at..(at + compute::PART).min(lib.len())).filter(|p| !p.is_empty()) else { break };
+        at += part.len();
+        for p in part.iter().filter(|p| lib.is_active(p.folder)) {
+            *direct.entry(p.folder).or_default() += 1;
+            f.total += 1;
+            f.missing += p.missing as usize;
+            if let Some(i) = lib.imported.get(&p.id) {
+                *f.imports.entry(*i).or_default() += 1;
+            }
+            f.unsaved += p.unsaved as usize;
+            f.unready += (!p.ready && !p.missing && !lib.is_offline(p)) as usize;
+            f.waiting += (p.unsaved && lib.is_offline(p)) as usize;
+            for (to, name) in [(&mut f.cameras, &p.shot.camera), (&mut f.lenses, &p.shot.lens)] {
+                if let Some(c) = name {
+                    match to.get_mut(c) {
+                        Some(n) => *n += 1,
+                        None => drop(to.insert(c.clone(), 1)),
+                    }
+                }
+            }
+            f.kinds.entry(p.kind.name()).or_insert((p.kind, 0)).1 += 1;
+            if let Some(t) = p.shot.taken {
+                f.days = Some(f.days.map_or((t, t), |(a, b)| (a.min(t), b.max(t))));
+            }
+            keywords::levels(&p.marks.keywords, |k| match words.get_mut(k) {
+                Some(n) => *n += 1,
+                None => drop(words.insert(k.into(), 1)),
+            });
         }
     }
+    f.keywords = words.into_iter().collect();
+    let lib = e.library();
     let since = date::now() - import::RECENT;
     f.recent = f.imports.iter().filter(|(i, _)| lib.imports.get(i).is_some_and(|i| i.at >= since)).map(|i| i.1).sum();
     for (id, n) in direct {
@@ -1001,6 +1109,7 @@ impl eframe::App for App {
         self.watch_sorts();
         self.watch_frames();
         self.watch_twins();
+        self.watch_care();
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
         if self.tab.pressed.swap(false, Relaxed) && !self.full {
@@ -1010,7 +1119,9 @@ impl eframe::App for App {
         self.shortcuts(&ctx);
         self.watch_agents(&ctx);
         self.refresh(&ctx);
-        if let Some(c) = self.next.take() {
+        if !self.view_pending()
+            && let Some(c) = self.next.take()
+        {
             self.run(&ctx, c);
         }
 
@@ -1060,23 +1171,27 @@ impl App {
 }
 
 /// Le catalogue ne s'ouvre pas : on l'explique, et on n'y touche pas.
-struct Blocked(OpenError);
+struct Blocked(OpenError, crate::care::Rescue);
 
 impl eframe::App for Blocked {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         theme::sync(ui.ctx());
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::background())).show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.34);
+                ui.add_space(ui.available_height() * if matches!(self.0, OpenError::Broken(_)) { 0.2 } else { 0.34 });
                 ui.heading(match self.0 {
                     OpenError::Newer(_) => tr("Mets ShelfCraft à jour"),
                     OpenError::Busy => tr("Déjà ouvert"),
-                    OpenError::Other(_) => tr("Catalogue illisible"),
+                    OpenError::Broken(_) | OpenError::Other(_) => tr("Catalogue illisible"),
                 });
                 ui.add_space(8.0);
                 ui.scope(|ui| {
                     ui.set_max_width(460.0);
                     ui.label(self.0.to_string());
+                    if matches!(self.0, OpenError::Broken(_)) {
+                        ui.add_space(8.0);
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| self.1.show(ui));
+                    }
                 });
                 ui.add_space(14.0);
                 if matches!(self.0, OpenError::Newer(_)) && crate::widgets::primary(ui, tr("Voir les versions sur GitHub")) {

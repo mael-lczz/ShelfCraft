@@ -5,11 +5,21 @@ use egui::Context;
 use shelfcraft_core::tr;
 use shelfcraft_engine::Change;
 
+/// Au-delà, les notes se posent à côté : l'écran ne s'arrête pas.
+pub const MANY: usize = 2000;
+
 impl App {
     pub fn mark(&mut self, ctx: &Context, c: Change) {
-        let ids = self.targets();
+        // Une grosse sélection n'a pas besoin d'être mise dans l'ordre affiché.
+        let ids = if self.selected.len() > MANY && !matches!(self.mode, crate::app::Mode::Compare | crate::app::Mode::Survey) { self.selected.iter().copied().collect() } else { self.targets() };
         if ids.is_empty() {
             return;
+        }
+        if ids.len() > MANY {
+            self.stale = true;
+            return self.beside(ctx, move |e| {
+                e.mark(&ids, &c, false);
+            });
         }
         self.engine.mark(&ids, &c, false);
         self.stale = true;

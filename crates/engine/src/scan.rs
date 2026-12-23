@@ -21,6 +21,8 @@ pub struct Listing {
     pub xmp: HashMap<String, i64>,
     pub dirs: Vec<String>,
     pub videos: usize,
+    /// XMP provisoires : nom, programme qui l'écrivait, et s'il a plus d'une heure.
+    pub temps: Vec<(String, u32, bool)>,
 }
 
 pub fn mtime(m: &std::fs::Metadata) -> i64 {
@@ -33,12 +35,25 @@ fn is_package(name: &str) -> bool {
     matches!(ext.as_str(), "app" | "photoslibrary" | "lrdata" | "lrlibrary" | "cocatalog" | "cosessiondb" | "bundle" | "fcpbundle" | "dvr")
 }
 
+/// « .shelfcraft-1234-5.tmp » : un XMP en cours d'écriture, et le numéro du programme. Les autres
+/// fichiers provisoires sont des copies de photos : ils portent la date de l'original, qui ne dit
+/// rien de leur âge, et l'opération qui les a créés s'en occupe.
+fn xmp_temp(name: &str) -> Option<u32> {
+    let (pid, n) = name.strip_prefix(".shelfcraft-")?.strip_suffix(".tmp")?.split_once('-')?;
+    n.parse::<u64>().ok()?;
+    pid.parse().ok()
+}
+
 pub fn list(dir: &Path) -> std::io::Result<Listing> {
     let mut out = Listing::default();
     for e in std::fs::read_dir(dir)? {
         let Ok(e) = e else { continue };
         let Ok(name) = e.file_name().into_string() else { continue };
         if name.starts_with('.') {
+            if let Some(pid) = xmp_temp(&name) {
+                let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 3600);
+                out.temps.push((name, pid, old));
+            }
             continue;
         }
         let Ok(t) = e.file_type() else { continue };
@@ -124,6 +139,12 @@ impl Inner {
                     continue;
                 }
             };
+            // Laissés par une coupure : ceux du lancement d'avant, tout de suite ; les autres, s'ils sont vieux.
+            for (n, pid, old) in l.temps.iter().filter(|t| t.1 != std::process::id()) {
+                if *old || self.before == Some(*pid) {
+                    let _ = std::fs::remove_file(path.join(n));
+                }
+            }
             absent.extend(self.merge_folder(volume, &dir, &path, &l, &by_size));
             let names: HashSet<&String> = l.dirs.iter().collect();
             {
@@ -242,6 +263,7 @@ impl Inner {
             }
         }
         drop(lib);
+        self.step();
         self.save(writes);
         self.enqueue(index, reread);
         let here: HashSet<&str> = l.files.iter().map(|f| f.name.as_str()).collect();
@@ -251,4 +273,17 @@ impl Inner {
 
 pub fn io_text(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::PermissionDenied { tr("macOS refuse l'accès. Autorise ShelfCraft dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers.").into() } else { e.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seuls_les_xmp_provisoires() {
+        assert_eq!(xmp_temp(".shelfcraft-1234-5.tmp"), Some(1234));
+        for n in [".shelfcraft-ecrit-12-3.tmp", ".shelfcraft-import-12-3-0.tmp", ".shelfcraft-tri-1-2.tmp", ".shelfcraft-cadre-1.tmp", ".shelfcraft-12-3.jpg", "shelfcraft-1-2.tmp"] {
+            assert_eq!(xmp_temp(n), None, "{n}");
+        }
+    }
 }

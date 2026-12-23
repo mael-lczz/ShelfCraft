@@ -68,7 +68,7 @@ impl Bench {
     }
     fn open(&mut self) {
         self.engine = None;
-        let o = Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full };
+        let o = Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Access::Full, backups: 3 };
         self.engine = Some(Engine::open(self.disks.clone(), o, || {}).map_err(|e| e.to_string()).unwrap());
     }
     fn e(&self) -> &Engine {

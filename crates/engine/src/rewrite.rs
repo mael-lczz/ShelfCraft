@@ -255,9 +255,12 @@ impl Inner {
         // Même image : la vignette sert encore.
         if print != 0
             && old != print
-            && let Some(j) = self.cache.read(old)
+            && let Some(j) = self.cache.read(crate::cache::Size::Thumb, old)
         {
-            self.cache.write(print, &j);
+            self.cache.write(crate::cache::Size::Thumb, print, &j);
+            if let Some(j) = self.cache.read(crate::cache::Size::Preview, old) {
+                self.cache.write(crate::cache::Size::Preview, print, &j);
+            }
         }
         self.update(vec![row.photo], |p| {
             (p.size, p.mtime, p.print) = (seen.0, seen.1, print);

@@ -5,6 +5,7 @@
 //! écrit sur la carte, et aucun fichier existant n'est remplacé.
 
 use crate::browse::{Browse, Item};
+use crate::trace::Trace;
 use crate::{Action, Engine, Inner, lock};
 use shelfcraft_catalog::Write;
 use shelfcraft_core::rename::{Facts, Template};
@@ -23,7 +24,7 @@ pub(crate) const MARGIN: u64 = 64 << 20;
 const CHUNK: usize = 4 << 20;
 /// Les photos copiées entrent dans la bibliothèque par petits paquets.
 const BATCH: Duration = Duration::from_millis(600);
-const TEMP: &str = ".shelfcraft-import-";
+pub(crate) const TEMP: &str = ".shelfcraft-import-";
 
 /// Un fichier à copier. `tail` : ce qui suit le nom commun, « .RW2 » ou « .JPG.xmp ».
 #[derive(Clone, Debug)]
@@ -201,7 +202,7 @@ pub(crate) enum Fail {
     Cancelled,
 }
 
-struct Job<'a> {
+pub(crate) struct Job<'a> {
     i: &'a Inner,
     ask: &'a Ask,
     /// Disque de destination, et chemin de la destination dessus.
@@ -214,6 +215,7 @@ struct Job<'a> {
     marks: Vec<(PhotoId, Marks, Marks)>,
     seen: HashSet<String>,
     last: Instant,
+    trace: Option<Trace>,
 }
 
 /// Copie `from` dans `tmp` et vérifie en relisant le disque.
@@ -293,10 +295,11 @@ impl Inner {
     }
 
     /// Copie un groupe entier, puis lui donne son nom. Renvoie le nom commun final.
-    fn copy_group(&self, dir: &Path, g: &Group, n: usize) -> Result<String, (String, Fail)> {
+    fn copy_group(&self, dir: &Path, g: &Group, n: usize, trace: &mut Option<Trace>) -> Result<String, (String, Fail)> {
         let temps: Vec<PathBuf> = (0..g.files.len()).map(|k| dir.join(format!("{TEMP}{}-{n}-{k}.tmp", std::process::id()))).collect();
         let clean = || temps.iter().for_each(|t| drop(std::fs::remove_file(t)));
         for (f, t) in g.files.iter().zip(&temps) {
+            self.step();
             let before = lock(&self.imports).state.as_ref().map_or(0, |s| s.bytes_done);
             let mut r = self.copy(&f.from, t);
             if matches!(r, Err(Fail::Skip(_))) {
@@ -310,40 +313,36 @@ impl Inner {
                 return Err((format!("{}{}", g.old, f.tail), e));
             }
         }
-        name(dir, g, &temps).map_err(|e| {
+        name(self, dir, g, &temps, trace).map_err(|e| {
             clean();
             (g.stem.clone(), Fail::Skip(tf!("Écriture impossible : {e}", e = e)))
         })
     }
 }
 
-/// Donne leur nom définitif aux copies. Chaque nom est d'abord réservé par un fichier vide, que
-/// l'on ne peut créer que s'il n'existe pas : rien n'est écrasé, même si un autre programme écrit là.
-fn name(dir: &Path, g: &Group, temps: &[PathBuf]) -> std::io::Result<String> {
+/// Donne leur nom définitif aux copies, sans jamais remplacer un fichier, même s'il vient
+/// d'apparaître. Un groupe prend ses noms en entier ou pas du tout.
+fn name(i: &Inner, dir: &Path, g: &Group, temps: &[PathBuf], trace: &mut Option<Trace>) -> std::io::Result<String> {
     let mut stem = g.stem.clone();
     'again: for _ in 0..1000 {
-        let names: Vec<PathBuf> = g.files.iter().map(|f| dir.join(format!("{stem}{}", f.tail))).collect();
-        let undo = |n: &[PathBuf]| n.iter().for_each(|p| drop(std::fs::remove_file(p)));
-        for (k, p) in names.iter().enumerate() {
-            match File::options().write(true).create_new(true).open(p) {
-                Ok(_) => {}
-                Err(e) => {
-                    undo(&names[..k]);
-                    if e.kind() == ErrorKind::AlreadyExists {
-                        stem = bump(&g.stem, &stems(dir), 2);
-                        continue 'again;
-                    }
-                    return Err(e);
-                }
-            }
+        let pairs: Vec<(PathBuf, PathBuf)> = temps.iter().cloned().zip(g.files.iter().map(|f| dir.join(format!("{stem}{}", f.tail)))).collect();
+        if let Some(t) = trace {
+            t.names(pairs.clone());
         }
-        for (k, (t, p)) in temps.iter().zip(&names).enumerate() {
-            if let Err(e) = std::fs::rename(t, p) {
-                // Les réservations restantes sont vides ; les fichiers déjà nommés sont complets.
-                undo(&names[k..]);
+        for (k, (tmp, to)) in pairs.iter().enumerate() {
+            i.step();
+            if let Err(e) = i.sys.rename_new(tmp, to) {
+                for (tmp, to) in &pairs[..k] {
+                    i.sys.rename_new(to, tmp)?;
+                }
+                if e.kind() == ErrorKind::AlreadyExists {
+                    stem = bump(&g.stem, &stems(dir), 2);
+                    continue 'again;
+                }
                 return Err(e);
             }
         }
+        i.step();
         return Ok(stem);
     }
     Err(ErrorKind::AlreadyExists.into())
@@ -366,6 +365,18 @@ fn join(a: &str, b: &str) -> String {
 }
 
 impl Job<'_> {
+    /// Finit un import coupé net : les photos arrivées entrent au journal, avec leurs mots-clés.
+    pub(crate) fn resume(i: &Inner, ask: &Ask, to: (Volume, String), id: i64, at: i64, fresh: Vec<(String, String, u64)>, found: Vec<PhotoId>) {
+        let known: HashSet<PhotoId> = found.iter().copied().collect();
+        let left = fresh.into_iter().filter(|(dir, name, _)| {
+            let lib = i.read();
+            lib.folder_id(&to.0.uuid, dir).and_then(|f| lib.in_folder(f)).and_then(|m| m.get(name)).is_none_or(|p| !known.contains(p))
+        });
+        let fresh = left.collect();
+        let mut j = Job { i, ask, to, id, at, found, fresh, marks: Vec::new(), seen: HashSet::new(), last: Instant::now(), trace: None };
+        j.adopt(true);
+    }
+
     fn copy_all(&mut self) -> Result<(), String> {
         let i = self.i;
         let o = &self.ask.options;
@@ -381,6 +392,10 @@ impl Job<'_> {
             let rel = join(&self.to.1, &g.folders.join("/"));
             let dir = g.folders.iter().fold(o.dest.clone(), |d, f| d.join(f));
             if self.seen.insert(rel.clone()) {
+                if let Some(t) = &mut self.trace {
+                    t.dir(&dir);
+                }
+                i.step();
                 if !o.dest.is_dir() {
                     return Err(tr("Le dossier de destination n'est plus accessible.").into());
                 }
@@ -395,9 +410,14 @@ impl Job<'_> {
             }
             let start = lock(&i.imports).state.as_ref().map_or(0, |s| s.bytes_done);
             let size: u64 = g.files.iter().map(|f| f.size).sum();
-            match i.copy_group(&dir, g, n) {
+            match i.copy_group(&dir, g, n, &mut self.trace) {
                 Ok(stem) => {
-                    self.fresh.extend(g.files.iter().filter_map(|f| Some((rel.clone(), format!("{stem}{}", f.tail), f.print?))));
+                    let new: Vec<(String, String, u64)> = g.files.iter().filter_map(|f| Some((rel.clone(), format!("{stem}{}", f.tail), f.print?))).collect();
+                    if let Some(t) = &mut self.trace {
+                        t.done(&new);
+                    }
+                    i.step();
+                    self.fresh.extend(new);
                     let k = g.files.iter().filter(|f| f.print.is_some()).count();
                     i.state(|s| {
                         s.done += k;
@@ -501,7 +521,9 @@ impl Job<'_> {
 fn run(i: &Inner, ask: &Ask, to: (Volume, String), before: &HashSet<PhotoId>) {
     let _awake = i.sys.keep_awake();
     let id = i.read().imports.keys().max().copied().unwrap_or(0) + 1;
-    let mut j = Job { i, ask, to, id, at: date::now(), found: Vec::new(), fresh: Vec::new(), marks: Vec::new(), seen: HashSet::new(), last: Instant::now() };
+    let at = date::now();
+    let trace = (ask.options.mode == ImportMode::Copy).then(|| Trace::start(ask, id, at, &to));
+    let mut j = Job { i, ask, to, id, at, found: Vec::new(), fresh: Vec::new(), marks: Vec::new(), seen: HashSet::new(), last: Instant::now(), trace };
     let r = if ask.options.mode == ImportMode::Copy {
         let r = j.copy_all();
         j.adopt(true);
@@ -510,6 +532,12 @@ fn run(i: &Inner, ask: &Ask, to: (Volume, String), before: &HashSet<PhotoId>) {
         j.index_all(before);
         Ok(())
     };
+    if let Some(t) = j.trace.take() {
+        // Tout est au journal, sur le disque : la trace ne sert plus.
+        i.save_now(Vec::new());
+        i.step();
+        t.end();
+    }
     let (n, marks, photos) = (j.found.len(), std::mem::take(&mut j.marks), j.found.iter().copied().take(5000).collect::<Vec<_>>());
     if !marks.is_empty() {
         let words = tf!("Ajouter {mots}", mots = ask.options.keywords.join(", "));
@@ -597,6 +625,10 @@ impl Engine {
         Ok(())
     }
 
+    /// Import coupé net à la dernière fermeture, à proposer une fois de reprendre.
+    pub fn interrupted_import(&self) -> Option<crate::Interrupted> {
+        lock(&self.inner.interrupted).take()
+    }
     /// Dernier import, en cours ou fini.
     pub fn import_state(&self) -> Option<ImportState> {
         lock(&self.inner.imports).state.clone()

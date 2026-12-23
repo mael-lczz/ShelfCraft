@@ -1,5 +1,6 @@
 //! La bibliothèque en mémoire : photos, dossiers, volumes, et ce qui est visible.
 
+use shelfcraft_core::ids::{IdMap, IdSet};
 use shelfcraft_core::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -8,8 +9,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub struct Library {
     photos: Vec<Photo>,
-    at: HashMap<PhotoId, usize>,
-    pub synced: HashMap<PhotoId, Synced>,
+    at: IdMap<usize>,
+    pub synced: IdMap<Synced>,
     /// Photos de chaque dossier, par nom de fichier.
     pub(crate) places: HashMap<FolderId, BTreeMap<String, PhotoId>>,
     pub folders: HashMap<FolderId, Folder>,
@@ -17,7 +18,7 @@ pub struct Library {
     pub sources: Vec<Source>,
     /// Nom de chaque volume connu, et son point de montage s'il est branché.
     pub volumes: BTreeMap<String, (String, Option<PathBuf>)>,
-    active: HashSet<FolderId>,
+    active: IdSet,
     /// Journal des imports, et l'import de chaque photo.
     pub imports: BTreeMap<i64, Import>,
     pub imported: HashMap<PhotoId, i64>,
@@ -29,7 +30,7 @@ pub struct Library {
     pub(crate) last_collection: CollectionId,
     /// Piles faites à la main, et la pile de chaque photo.
     pub stacks: BTreeMap<StackId, Stack>,
-    pub(crate) stacked: HashMap<PhotoId, StackId>,
+    pub(crate) stacked: IdMap<StackId>,
     pub(crate) last_stack: StackId,
     /// Journal des rangements.
     pub operations: BTreeMap<i64, Operation>,
@@ -257,26 +258,42 @@ impl Library {
     }
 
     pub fn view(&self, scope: &Scope, filter: &Filter, sort: Sort) -> Vec<PhotoId> {
-        let (scope, ok) = (self.in_scope(scope), filter.matcher_with(self.elsewhere(filter, true)));
-        let mut v: Vec<&Photo> = self.visible().filter(|p| scope(p) && ok(p)).collect();
-        v.sort_unstable_by(|a, b| sort.compare(a, b));
-        v.into_iter().map(|p| p.id).collect()
+        let elsewhere = self.elsewhere(filter, true);
+        // Chaque fil filtre et trie sa part ; ce qui sert à comparer est gardé à côté de la photo.
+        fn part<'a>(lib: &'a Library, photos: &'a [Photo], scope: &Scope, filter: &Filter, elsewhere: &filter::Elsewhere, sort: Sort) -> Vec<(i64, &'a Photo)> {
+            let (scope, ok) = (lib.in_scope(scope), filter.matcher_with(elsewhere));
+            let mut v: Vec<(i64, &Photo)> = photos.iter().filter(|p| lib.active.contains(&p.folder) && scope(p) && ok(p)).map(|p| (sort.rank(p), p)).collect();
+            v.sort_unstable_by(|a, b| sort.compare_ranked(*a, *b));
+            v
+        }
+        let part = |photos| part(self, photos, scope, filter, &elsewhere, sort);
+        let threads = if self.photos.len() < 20_000 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 6) };
+        let v = if threads == 1 {
+            part(&self.photos)
+        } else {
+            let mut all = Vec::with_capacity(self.photos.len());
+            std::thread::scope(|s| {
+                let work: Vec<_> = self.photos.chunks(self.photos.len().div_ceil(threads)).map(|c| s.spawn(move || part(c))).collect();
+                for w in work {
+                    match w.join() {
+                        Ok(v) => all.extend(v),
+                        Err(e) => std::panic::resume_unwind(e),
+                    }
+                }
+            });
+            // Des suites déjà triées : le tri stable n'a plus qu'à les réunir.
+            all.sort_by(|a, b| sort.compare_ranked(*a, *b));
+            all
+        };
+        v.into_iter().map(|p| p.1.id).collect()
     }
 
     /// Mots-clés utilisés, niveaux parents compris, avec leur nombre de photos.
     pub fn keywords(&self) -> BTreeMap<String, usize> {
-        let mut out = BTreeMap::new();
+        let mut out: HashMap<&str, usize> = HashMap::new();
         for p in self.visible() {
-            let mut seen = HashSet::new();
-            for k in &p.marks.keywords {
-                let ends = k.match_indices(keywords::SEP).map(|(i, _)| i).chain([k.len()]);
-                for e in ends {
-                    if seen.insert(&k[..e]) {
-                        *out.entry(k[..e].to_string()).or_default() += 1;
-                    }
-                }
-            }
+            keywords::levels(&p.marks.keywords, |k| *out.entry(k).or_default() += 1);
         }
-        out
+        out.into_iter().map(|(k, n)| (k.to_string(), n)).collect()
     }
 }

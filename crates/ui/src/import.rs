@@ -187,6 +187,27 @@ impl App {
         self.import = Some(v);
     }
 
+    /// Rouvre la fenêtre avec les réglages de l'import interrompu ; ce qui est copié est reconnu.
+    pub fn resume_import(&mut self, i: &shelfcraft_engine::Interrupted) {
+        let (o, p) = (&i.options, &mut self.settings.import);
+        p.dest = Some(o.dest.clone());
+        p.subfolders = !o.folders.is_empty();
+        if p.subfolders {
+            p.folders = o.folders.clone();
+        }
+        if let Some(r) = &o.rename {
+            p.rename = r.clone();
+        }
+        (p.date, p.project) = (o.date, o.project.clone());
+        self.open_import(Some(&i.root));
+        if let Some(v) = &mut self.import {
+            (v.mode, v.rename) = (ImportMode::Copy, o.rename.is_some());
+            v.keywords = o.keywords.join(", ");
+            // Les numéros reprennent après les photos déjà copiées.
+            v.first = o.first + i.done as u32;
+        }
+    }
+
     pub fn close_import(&mut self) {
         if let Some(v) = self.import.take() {
             if let Some(b) = v.browse {

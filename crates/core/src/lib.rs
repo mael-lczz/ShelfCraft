@@ -8,6 +8,7 @@ pub mod field;
 pub mod filter;
 pub mod frame;
 pub mod i18n;
+pub mod ids;
 pub mod import;
 pub mod keywords;
 pub mod model;

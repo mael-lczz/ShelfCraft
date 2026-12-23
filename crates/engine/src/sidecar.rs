@@ -152,10 +152,12 @@ impl Inner {
                 }
                 continue;
             }
+            self.step();
             write_atomic(&path, &data).map_err(|e| match e.kind() {
                 std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => tr("Ce dossier est en lecture seule.").to_string(),
                 _ => e.to_string(),
             })?;
+            self.step();
             break (marks, xxh3_64(&data).max(1), std::fs::metadata(&path).map_or(0, |m| mtime(&m)));
         };
         let mut lib = self.write();

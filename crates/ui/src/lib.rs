@@ -3,8 +3,10 @@
 mod activity;
 mod agents;
 mod app;
+mod care;
 mod collections;
 mod commands;
+mod compute;
 mod dialogs;
 mod docks;
 mod filters;
@@ -29,6 +31,7 @@ mod widgets;
 
 pub use app::{App, Start, start};
 pub use commands::Cmd;
+pub use shelfcraft_engine::wait_for_catalog;
 
 #[cfg(test)]
 mod tests;

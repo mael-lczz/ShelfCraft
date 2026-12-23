@@ -85,8 +85,9 @@ impl Library {
             .filter_map(|c| -> Option<Box<dyn Fn(&Photo) -> bool + 'a>> {
                 if let Some(Content::Smart(s)) = self.collections.get(&c).map(|c| &c.content) {
                     // Les noms de collections n'y comptent pas : l'une pourrait dépendre de l'autre.
-                    let ok = s.filter.matcher_with(self.elsewhere(&s.filter, false));
+                    // Préparé une fois : la fonction rendue garde de quoi comparer.
                     let folders = s.folder.map(|f| self.folder_tree(f));
+                    let ok = s.filter.matcher_owned(self.elsewhere(&s.filter, false));
                     return Some(Box::new(move |p| folders.as_ref().is_none_or(|f| f.contains(&p.folder)) && ok(p)));
                 }
                 let m = self.members.get(&c)?;

@@ -83,10 +83,16 @@ pub trait Platform: Send + Sync {
     }
 }
 
-/// Système sans intégration : un seul volume, la racine.
+/// Système sans intégration : un seul volume, la racine ; sous Windows, un par lettre.
 pub struct Neutral;
 
 impl Platform for Neutral {
+    #[cfg(windows)]
+    fn volumes(&self) -> Vec<Volume> {
+        // Les chemins complets y commencent par « \\\\?\\ » : c'est la forme que rend `canonicalize`.
+        ('A'..='Z').map(|l| (l, PathBuf::from(format!("{l}:\\")))).filter_map(|(l, p)| Some((l, p.canonicalize().ok()?))).map(|(l, mount)| Volume { uuid: format!("lettre-{l}"), name: format!("{l}:"), mount, removable: false, read_only: false }).collect()
+    }
+    #[cfg(not(windows))]
     fn volumes(&self) -> Vec<Volume> {
         vec![Volume { uuid: "root".into(), name: "/".into(), mount: PathBuf::from("/"), removable: false, read_only: false }]
     }

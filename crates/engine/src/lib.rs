@@ -5,6 +5,7 @@
 mod agents;
 mod browse;
 mod cache;
+mod care;
 mod dups;
 mod frames;
 mod history;
@@ -18,12 +19,14 @@ mod scan;
 mod shelf;
 mod sidecar;
 mod sort;
+mod trace;
 mod watch;
 mod work;
 
 pub use agents::{Asked, CanUndo, Prefs, Show, View, Who, full_folder, on_behalf};
 pub use browse::{Browse, Item, Mounted, Shelf};
-pub use cache::THUMB;
+pub use cache::{PREVIEW, THUMB};
+pub use care::{Care, ask_restore};
 pub use frames::{FrameAsk, FrameJob, FrameLater, FrameState, FrameView, LogoFile, parse as parse_frame, write as write_frame};
 pub use history::{Action, Step};
 pub use import::{Ask, Group, ImportState, Phase, Plan, Preview};
@@ -35,7 +38,9 @@ pub use rewrite::{RewriteAsk, RewriteLater, RewritePlan, Turn, What};
 pub use rules::{Later, Line, Naming, Sim, SortAsk, SortHow, Status, Totals, parse as parse_rules, write as write_rules};
 pub use shelfcraft_catalog::OpenError;
 pub use sort::SortState;
+pub use trace::Interrupted;
 pub use work::Loaded;
+pub use shelfcraft_catalog::backup::{Backup, list as backups};
 
 use cache::Cache;
 use history::History;
@@ -62,16 +67,23 @@ pub struct Options {
     pub cache_mb: u64,
     /// Ce que les agents peuvent faire.
     pub access: Access,
+    /// Sauvegardes du catalogue à garder.
+    pub backups: usize,
 }
 
 impl From<&Settings> for Options {
     fn from(s: &Settings) -> Self {
-        Options { xmp: s.xmp, french_labels: s.french_labels, cache_mb: s.cache_mb, access: s.agent_access }
+        Options { xmp: s.xmp, french_labels: s.french_labels, cache_mb: s.cache_mb, access: s.agent_access, backups: s.backups }
     }
 }
 
+/// Photos traitées d'affilée : la bibliothèque est rendue à l'interface entre deux paquets.
+pub(crate) const CHUNK: usize = 1000;
+
 pub(crate) enum ToDb {
     Write(Vec<Write>),
+    /// L'état de ces photos au moment d'écrire : les copier ici retarderait l'affichage.
+    Photos(Vec<PhotoId>),
     /// Répond `true` si tout est écrit.
     Flush(Sender<bool>),
 }
@@ -91,6 +103,8 @@ pub(crate) struct Inner {
     pub queue: Mutex<work::Queue>,
     pub bell: Condvar,
     pub cache: Cache,
+    /// Chercher les vignettes perdues, et les refaire.
+    pub refill: AtomicBool,
     db: Mutex<Sender<ToDb>>,
     pub loaded: Mutex<Sender<Loaded>>,
     scan: Mutex<Sender<ScanAsk>>,
@@ -126,6 +140,13 @@ pub(crate) struct Inner {
     pub dups: dups::Dups,
     /// Essais : le rangement s'arrête net après ce nombre d'étapes, comme une panne.
     pub fuse: std::sync::atomic::AtomicI64,
+    /// Essais : l'app s'arrête d'un coup après ce nombre d'étapes, comme si elle était tuée.
+    bomb: std::sync::atomic::AtomicI64,
+    /// Import coupé net, à proposer de reprendre.
+    pub interrupted: Mutex<Option<trace::Interrupted>>,
+    pub care: Mutex<Care>,
+    /// Numéro du programme qui tenait le catalogue avant celui-ci.
+    pub before: Option<u32>,
     /// Une interface peut demander l'accord de l'utilisateur.
     pub confirm: AtomicBool,
 }
@@ -140,6 +161,18 @@ impl Inner {
     pub fn options(&self) -> Options {
         *self.options.read().unwrap_or_else(PoisonError::into_inner)
     }
+    /// Entre deux paquets d'un gros travail : laisse passer ceux qui attendent la bibliothèque.
+    pub(crate) fn breathe(&self, total: usize) {
+        if total > CHUNK {
+            std::thread::sleep(Duration::from_micros(150));
+        }
+    }
+    /// Une étape qu'une coupure peut suivre. Sans effet hors des essais.
+    pub(crate) fn step(&self) {
+        if self.bomb.load(Ordering::Relaxed) != i64::MAX && self.bomb.fetch_sub(1, Ordering::Relaxed) <= 0 {
+            std::process::exit(9);
+        }
+    }
     pub fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -149,10 +182,9 @@ impl Inner {
         }
     }
     pub fn save_photos(&self, ids: &[PhotoId]) {
-        let lib = self.read();
-        let w = ids.iter().filter_map(|id| Some(Write::Photo(Box::new((lib.get(*id)?.clone(), lib.synced.get(id).cloned().unwrap_or_default()))))).collect();
-        drop(lib);
-        self.save(w);
+        if !ids.is_empty() {
+            let _ = lock(&self.db).send(ToDb::Photos(ids.to_vec()));
+        }
     }
     /// Modifie des photos et enregistre celles qui changent.
     pub fn update(&self, ids: Vec<PhotoId>, f: impl Fn(&mut Photo) -> bool) {
@@ -219,23 +251,44 @@ pub struct Engine {
     _guard: std::fs::File,
 }
 
+static WAIT: AtomicBool = AtomicBool::new(false);
+
+/// Attendre que le catalogue se libère, au lieu de refuser aussitôt.
+pub fn wait_for_catalog() {
+    WAIT.store(true, Ordering::Relaxed);
+}
+
 /// Un seul programme à la fois tient le catalogue : deux s'écraseraient leurs notes.
-fn only_one() -> Result<std::fs::File, OpenError> {
+fn only_one() -> Result<(std::fs::File, Option<u32>), OpenError> {
     let other = |e: std::io::Error| OpenError::Other(e.to_string());
     let dir = settings::data_dir();
     std::fs::create_dir_all(&dir).map_err(other)?;
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("verrou")).map_err(other)?;
-    match f.try_lock() {
-        Ok(()) => Ok(f),
-        Err(std::fs::TryLockError::WouldBlock) => Err(OpenError::Busy),
-        Err(std::fs::TryLockError::Error(e)) => Err(other(e)),
+    let mut f = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join("verrou")).map_err(other)?;
+    // Relancée par elle-même, l'app attend que l'ancienne ait fini de se fermer.
+    let until = Instant::now() + if WAIT.load(Ordering::Relaxed) { Duration::from_secs(20) } else { Duration::ZERO };
+    loop {
+        match f.try_lock() {
+            Ok(()) => {
+                // Le numéro du programme d'avant : il signe les fichiers provisoires qu'il a pu laisser.
+                use std::io::{Read, Seek, Write};
+                let mut old = String::new();
+                let _ = f.read_to_string(&mut old);
+                let _ = f.rewind().and_then(|_| f.set_len(0)).and_then(|_| write!(f, "{}", std::process::id()));
+                return Ok((f, old.trim().parse().ok()));
+            }
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(OpenError::Busy),
+            Err(std::fs::TryLockError::Error(e)) => return Err(other(e)),
+        }
     }
 }
 
 impl Engine {
     /// Ouvre le catalogue. `wake` est appelée, depuis n'importe quel fil, quand il y a du nouveau.
     pub fn open(sys: Arc<dyn Platform>, options: Options, wake: impl Fn() + Send + Sync + 'static) -> Result<Engine, OpenError> {
-        let guard = only_one()?;
+        let (guard, before) = only_one()?;
+        let restored = shelfcraft_catalog::backup::restore_if_asked();
+        let care = Care { restored: restored.clone(), ..Default::default() };
         let mut db = Db::open(&shelfcraft_catalog::path())?;
         let mut loaded = db.load()?;
         let acts = std::mem::take(&mut loaded.acts);
@@ -260,6 +313,7 @@ impl Engine {
             queue: Mutex::default(),
             bell: Condvar::new(),
             cache: Cache::new(),
+            refill: AtomicBool::new(false),
             db: Mutex::new(db_tx),
             loaded: Mutex::new(load_tx),
             scan: Mutex::new(scan_tx),
@@ -287,6 +341,10 @@ impl Engine {
             frames: frames::Studio::load(),
             dups: dups::Dups::default(),
             fuse: std::sync::atomic::AtomicI64::new(i64::MAX),
+            bomb: std::sync::atomic::AtomicI64::new(i64::MAX),
+            interrupted: Mutex::default(),
+            before,
+            care: Mutex::new(care),
         });
         inner.plug(&mounted, true);
         let mut threads = Vec::new();
@@ -303,6 +361,7 @@ impl Engine {
                 for (o, files, rewrites) in cut {
                     i.recover(o, files, rewrites);
                 }
+                i.recover_import();
                 while !i.stopped() {
                     if let Ok(a) = scan_rx.recv_timeout(Duration::from_millis(200)) {
                         i.scan(&a.volume, &a.path, a.deep);
@@ -318,6 +377,7 @@ impl Engine {
             spawn(&format!("travail-{k}"), Box::new(work::run))?;
         }
         spawn("cache", Box::new(work::cache_loop))?;
+        spawn("sauvegarde", Box::new(care::run))?;
         // Le premier parcours est demandé par la veille.
         Ok(Engine { inner, threads, loads: Mutex::new(load_rx), _guard: guard })
     }
@@ -441,12 +501,12 @@ impl Engine {
         let s = h.back()?;
         drop(h);
         self.apply(&s.action, true);
-        Some(s.label)
+        Some(s.label.clone())
     }
     pub fn redo(&self) -> Option<String> {
         let s = lock(&self.inner.history).forward()?;
         self.apply(&s.action, false);
-        Some(s.label)
+        Some(s.label.clone())
     }
     /// Annule la dernière étape si elle vient d'un agent.
     pub fn undo_agent(&self) -> Result<String, String> {
@@ -458,8 +518,14 @@ impl Engine {
         }
         self.undo().ok_or(no.into())
     }
+    /// Photos que toucherait l'annulation (`true`) ou le rétablissement.
+    pub fn history_weight(&self, back: bool) -> usize {
+        let h = lock(&self.inner.history);
+        let s = if back { h.last() } else { h.steps.get(h.done).map(|s| &**s) };
+        s.map_or(0, |s| if let Action::Marks(l) = &s.action { l.len() } else { 0 })
+    }
     /// Étapes, et combien sont en vigueur.
-    pub fn history(&self) -> (Vec<Step>, usize) {
+    pub fn history(&self) -> (Vec<Arc<Step>>, usize) {
         let h = lock(&self.inner.history);
         (h.steps.clone(), h.done)
     }
@@ -472,20 +538,23 @@ impl Engine {
     fn apply(&self, a: &Action, back: bool) {
         match a {
             Action::Marks(list) => {
-                let list: Vec<_> = list.iter().map(|(id, a, b)| if back { (*id, b, a) } else { (*id, a, b) }).collect();
-                let mut lib = self.inner.write();
-                let mut ids = Vec::new();
-                for (id, from, to) in list {
-                    if let Some(p) = lib.get_mut(id) {
-                        // Ce qu'une autre app a changé entre-temps est gardé.
-                        p.marks = to.merge(from, &p.marks).0;
-                        p.unsaved = true;
-                        ids.push(id);
+                for part in list.chunks(CHUNK) {
+                    let mut lib = self.inner.write();
+                    let mut ids = Vec::with_capacity(part.len());
+                    for (id, a, b) in part {
+                        let (from, to) = if back { (b, a) } else { (a, b) };
+                        if let Some(p) = lib.get_mut(*id) {
+                            // Ce qu'une autre app a changé entre-temps est gardé.
+                            p.marks = to.merge(from, &p.marks).0;
+                            p.unsaved = true;
+                            ids.push(*id);
+                        }
                     }
+                    drop(lib);
+                    self.inner.save_photos(&ids);
+                    self.inner.mark_dirty(&ids);
+                    self.inner.breathe(list.len());
                 }
-                drop(lib);
-                self.inner.save_photos(&ids);
-                self.inner.mark_dirty(&ids);
             }
             Action::Collections(list) => self.put_collections(list, back),
             Action::Members(id, photos, add) => self.put_members(*id, photos, *add != back),
@@ -522,7 +591,9 @@ impl Engine {
         self.inner.cache.size()
     }
     pub fn clear_cache(&self) -> Result<(), String> {
-        self.inner.cache.clear().map_err(|e| e.to_string())
+        self.inner.cache.clear().map_err(|e| e.to_string())?;
+        self.inner.refill.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Attend que le catalogue soit écrit.
@@ -587,10 +658,17 @@ fn write_loop(i: &Inner, db: &mut Db, rx: &Receiver<ToDb>) {
         for m in std::iter::once(first).chain(rx.try_iter()) {
             match m {
                 ToDb::Write(w) => list.extend(w),
+                ToDb::Photos(ids) => {
+                    for part in ids.chunks(CHUNK) {
+                        let lib = i.read();
+                        list.extend(part.iter().filter_map(|id| Some(Write::Photo(Box::new((lib.get(*id)?.clone(), lib.synced.get(id).cloned().unwrap_or_default()))))));
+                    }
+                }
                 ToDb::Flush(tx) => waiting.push(tx),
             }
         }
         let mut ok = true;
+        i.step();
         if !list.is_empty()
             && let Err(e) = db.write(&list)
         {

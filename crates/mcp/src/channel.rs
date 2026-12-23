@@ -130,7 +130,7 @@ impl From<Remote> for Caller {
             let (stream, token) = match dial() {
                 Some(s) => s,
                 None => {
-                    launch()?;
+                    launch(&[])?;
                     wait_for_app()?
                 }
             };
@@ -176,17 +176,28 @@ fn call(mut stream: TcpStream, token: &str, who: &Who, tool: &str, args: &Value)
         .collect())
 }
 
-/// Ouvre l'app, détachée de l'agent.
-fn launch() -> Result<(), String> {
+/// Ouvre l'app, détachée de ce programme.
+pub fn launch(args: &[&str]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
     let mut cmd = match bundle {
         Some(app) if cfg!(target_os = "macos") && std::env::var_os("SHELFCRAFT_HOME").is_none() => {
             let mut c = Command::new("/usr/bin/open");
+            if !args.is_empty() {
+                // Une nouvelle fenêtre, même si l'ancienne finit de se fermer.
+                c.arg("-n");
+            }
             c.arg(app);
+            if !args.is_empty() {
+                c.arg("--args").args(args);
+            }
             c
         }
-        _ => Command::new(&exe),
+        _ => {
+            let mut c = Command::new(&exe);
+            c.args(args);
+            c
+        }
     };
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);

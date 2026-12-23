@@ -1741,3 +1741,243 @@ fn captures_agents() {
     }
     i18n::set_ui(Lang::FR);
 }
+
+// --- V0.8 : grosse bibliothèque --------------------------------------------------------------------
+
+/// Mesure sur de vraies photos : `cargo xtask library <photos> <dossier> 100000`, puis
+/// `SHELFCRAFT_GROS=<dossier> cargo test --release -p shelfcraft-ui grosse_bibliotheque -- --ignored --nocapture`.
+/// Le catalogue est gardé à côté du dossier : seule la première fois indexe tout.
+#[test]
+#[ignore = "mesure, à lancer en version optimisée"]
+fn grosse_bibliotheque() {
+    let Some(photos) = std::env::var_os("SHELFCRAFT_GROS").map(PathBuf::from) else { return };
+    let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let home = photos.with_extension("catalogue");
+    let new = !home.join("catalogue.sqlite").exists();
+    std::fs::create_dir_all(&home).unwrap();
+    // SAFETY: le verrou garantit qu'aucun autre test ne lit l'environnement.
+    unsafe {
+        std::env::set_var(HOME_VAR, &home);
+        std::env::set_var("SHELFCRAFT_LANG", "fr");
+    }
+    let memory = || {
+        let o = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().unwrap_or(0) / 1024
+    };
+    let t = Instant::now();
+    let folders = if new { vec![photos.clone()] } else { Vec::new() };
+    let h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_pixels_per_point(2.0).with_max_steps(30).with_step_dt(1.0 / 60.0).wgpu().build_eframe(move |cc| {
+        let s = Start { platform: platform(), folders: folders.clone(), native_menu: false, wide: None };
+        App::new(&cc.egui_ctx, cc.wgpu_render_state.clone(), s).map_err(|e| e.to_string()).unwrap()
+    });
+    let mut h = H { h, dir: home, _one: one };
+    h.state_mut().settings.offer = Offer::Never;
+    // Noter tout ne doit pas écrire 100 000 XMP.
+    h.state_mut().settings.xmp = XmpMode::Manual;
+    h.state_mut().keep_settings();
+    h.step();
+    let first = t.elapsed();
+    let mut seen = (0.0f32, 0);
+    while h.state().photos.len() < 1000 || h.state().textures.thumbs.is_empty() {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(60));
+    }
+    println!("ouverture : première image {first:.2?}, première vignette {:.2?}", t.elapsed());
+    let mut last = Instant::now();
+    while h.state().engine.progress().is_some() {
+        h.step();
+        seen = (seen.0.max(h.state().last_dt * 1000.0), seen.1 + (h.state().last_dt > 0.00833) as usize);
+        std::thread::sleep(Duration::from_millis(8));
+        if last.elapsed() > Duration::from_secs(20) {
+            last = Instant::now();
+            println!("  … {} photos lues, {} Mo", h.state().engine.library().visible().filter(|p| p.ready).count(), memory());
+        }
+        assert!(t.elapsed() < Duration::from_secs(540), "indexation trop longue");
+    }
+    println!("fin du parcours : {:.1?}, image la plus longue {:.1} ms, {} au-delà de 8,3 ms, {} Mo", t.elapsed(), seen.0, seen.1, memory());
+    // Une suite d'images d'écran ; `f` agit avant chacune.
+    let run_frames = |h: &mut H, name: &str, n: usize, f: &mut dyn FnMut(&mut H, usize)| {
+        let mut v = Vec::new();
+        for k in 0..n {
+            f(h, k);
+            let s = Instant::now();
+            h.step();
+            v.push(h.state().last_dt * 1000.0);
+            if let Some(d) = Duration::from_micros(8333).checked_sub(s.elapsed()) {
+                std::thread::sleep(d);
+            }
+        }
+        let late = v.iter().filter(|t| **t > 8.33).count();
+        v.sort_by(f32::total_cmp);
+        println!("{name:<34} médiane {:>5.2} ms, pire {:>6.2} ms, {late} sur {n} au-delà de 8,3 ms", v[n / 2], v[n - 1]);
+    };
+    let wheel = |h: &mut H, y: f32| {
+        h.event(Event::PointerMoved(pos2(700.0, 400.0)));
+        h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE });
+    };
+    let blank = std::cell::Cell::new((0usize, 0usize));
+    run_frames(&mut h, "au repos", 60, &mut |_, _| {});
+    run_frames(&mut h, "défilement, 1 ligne par image", 240, &mut |h, _| {
+        wheel(h, -90.0);
+        let (a, b) = blank.get();
+        blank.set((a + h.state().missing_on_screen(), b + 1));
+    });
+    println!("  cases sans vignette, en moyenne : {:.1}", blank.get().0 as f32 / blank.get().1 as f32);
+    run_frames(&mut h, "défilement très rapide", 240, &mut |h, _| wheel(h, -4000.0));
+    let filters = [("note ≥ 4", Filter { rating: Some((Cmp::AtLeast, 4)), ..Default::default() }), ("nom", Filter { text: "0421".into(), ..Default::default() }), ("mot-clé", Filter { keyword: Some("Lieu|Ville 7".into()), ..Default::default() }), ("boîtier", Filter { camera: Some("DC-S5M2".into()), ..Default::default() }), ("partout", Filter { query: "lumix 0421".into(), ..Default::default() }), ("aucun", Filter::default())];
+    for (n, f) in filters {
+        run_frames(&mut h, &format!("filtre {n}"), 40, &mut |h, k| {
+            if k == 0 {
+                h.state_mut().filter = f.clone();
+                h.state_mut().stale = true;
+            }
+        });
+    }
+    let day = h.state().engine.library().folders.values().find(|f| f.path.ends_with("Jour 050")).unwrap().id;
+    run_frames(&mut h, "changer de dossier", 40, &mut |h, k| {
+        if k % 20 == 0 {
+            h.state_mut().look_at(if k == 0 { Scope::Folder(day) } else { Scope::All });
+        }
+    });
+    run_frames(&mut h, "tri par nom, puis par date", 60, &mut |h, k| {
+        if k % 30 == 0 {
+            run_now(h, Cmd::Sort(if k == 0 { SortKey::Name } else { SortKey::Taken }));
+        }
+    });
+    run_frames(&mut h, "noter en avançant", 120, &mut |h, k| {
+        if k % 8 == 0 {
+            h.key_press(Key::Num3);
+        } else if k % 8 == 4 {
+            h.key_press(Key::ArrowRight);
+        }
+    });
+    run_frames(&mut h, "tout sélectionner", 40, &mut |h, k| {
+        if k == 0 {
+            run_now(h, Cmd::SelectAll);
+        }
+    });
+    run_frames(&mut h, "noter 100 000 photos", 60, &mut |h, k| {
+        if k == 0 {
+            h.key_press(Key::Num2);
+        }
+    });
+    run_frames(&mut h, "annuler", 60, &mut |h, k| {
+        if k == 0 {
+            run_now(h, Cmd::Undo);
+        }
+    });
+    run_now(&mut h, Cmd::Deselect);
+    run_now(&mut h, Cmd::Loupe);
+    run_frames(&mut h, "loupe, photo suivante", 240, &mut |h, k| {
+        if k % 20 == 0 {
+            h.key_press(Key::ArrowRight);
+        }
+    });
+    // La mémoire se mesure sur la vraie app : ici, rien n'est dessiné, donc la carte graphique ne rend
+    // jamais les images.
+    h.state().engine.flush();
+}
+
+fn run_now(h: &mut H, c: Cmd) {
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, c);
+}
+
+/// Dans une grosse bibliothèque, la liste et les compteurs se calculent à côté : mêmes résultats.
+#[test]
+fn calculs_a_cote() {
+    let mut h = harness("cote", 12);
+    let e = h.state().engine.clone();
+    let ids = h.state().photos.clone();
+    e.mark(&ids[..5], &shelfcraft_engine::Change::Rating(4), false);
+    e.mark(&ids[..3], &shelfcraft_engine::Change::AddKeywords(vec!["Lieu|Mer".into(), "Lieu|Port".into()]), false);
+    let smart = e.create_collection("Quatre", None, Content::Smart(Smart { filter: Filter { rating: Some((Cmp::Equal, 4)), ..Default::default() }, folder: None }), &[], false).unwrap();
+    settle(&mut h);
+    let seen = |h: &H| {
+        let f = &h.state().facets;
+        (h.state().photos.clone(), f.total, f.folders.clone(), f.keywords.clone(), f.kinds.clone(), h.state().counts.get(&smart).copied())
+    };
+    let here = seen(&h);
+    assert_eq!((here.3.get("Lieu"), here.3.get("Lieu|Mer"), here.5), (Some(&3), Some(&3), Some(5)));
+    h.state_mut().big = 0;
+    h.state_mut().stale = true;
+    h.state_mut().facets = Default::default();
+    settle(&mut h);
+    assert_eq!(seen(&h), here);
+    // La photo notée quitte le filtre : la suivante prend sa place, comme dans une petite bibliothèque.
+    h.state_mut().filter = Filter { rating: Some((Cmp::Equal, 4)), ..Default::default() };
+    h.state_mut().stale = true;
+    settle(&mut h);
+    assert_eq!(h.state().photos, ids[..5]);
+    h.state_mut().go(1, false);
+    key(&mut h, Key::Num1);
+    settle(&mut h);
+    assert_eq!((h.state().photos.len(), h.state().active, h.state().counts.get(&smart).copied()), (4, Some(ids[2]), Some(4)));
+    // Deux demandes coup sur coup : c'est la dernière qui compte.
+    h.state_mut().filter = Filter { text: "001".into(), ..Default::default() };
+    h.state_mut().stale = true;
+    h.step();
+    run(&mut h, Cmd::ClearFilters);
+    settle(&mut h);
+    assert_eq!(h.state().photos.len(), 12);
+    // Une liste montrée par un agent, puis la comparaison, qui attend que la liste soit là.
+    tool(&h, "s", "show_photos", serde_json::json!({"photo_ids": ids[6..8], "view": "compare"})).unwrap();
+    settle(&mut h);
+    assert_eq!((h.state().photos.len(), h.state().mode), (2, Mode::Compare));
+}
+
+/// Sauvegardes, retour en arrière, et reprise d'un import coupé net.
+#[test]
+fn catalogue_et_sauvegardes() {
+    let mut h = harness("sauvegardes", 3);
+    let e = h.state().engine.clone();
+    run(&mut h, Cmd::Catalog);
+    h.get_by_label("Aucune pour l'instant.");
+    press(&mut h, "Sauvegarder maintenant");
+    until(&mut h, "sauvegarde", |a| !a.engine.care().busy);
+    h.run_steps(3);
+    assert_eq!(e.backups().len(), 1);
+    press(&mut h, "Vérifier");
+    until(&mut h, "vérification", |a| !a.engine.care().busy);
+    h.run_steps(3);
+    assert_eq!(e.care().checked.unwrap().1, Ok(3));
+    shot(&mut h, "v8-catalogue");
+    h.query_all_by_label_contains("Restaurer la sauvegarde du").next().unwrap().click();
+    h.run_steps(4);
+    shot(&mut h, "v8-restaurer");
+    h.get_by_label("Restaurer et rouvrir");
+    press(&mut h, "Annuler");
+    key(&mut h, Key::Escape);
+    assert!(h.state().dialogs.is_empty());
+    // La restauration demandée se fait à l'ouverture suivante.
+    let ids = h.state().photos.clone();
+    e.mark(&ids, &shelfcraft_engine::Change::Rating(5), false);
+    e.flush();
+    shelfcraft_engine::ask_restore(&e.backups()[0].path).unwrap();
+    h.state_mut().settings.xmp = XmpMode::Manual;
+    h.state_mut().keep_settings();
+    drop(e);
+    let H { h: old, dir, _one: one } = h;
+    drop(old);
+    // Un import coupé net au même moment : sa trace est restée.
+    let card = dir.join("Carte");
+    std::fs::create_dir_all(&card).unwrap();
+    std::fs::copy(dir.join("Photos/IMG_002.jpg"), card.join("neuve.jpg")).unwrap();
+    let start = serde_json::json!({"Start": {"import": 1, "at": 5, "root": card, "from": "Carte", "volume": "root", "total": 1, "options": ImportOptions { dest: dir.join("Photos"), ..Default::default() }, "to": [volume_of_home(), dir.join("Photos").to_string_lossy().trim_start_matches('/')], "agent": false}});
+    std::fs::write(dir.join("home/import-en-cours.jsonl"), format!("{start}\n")).unwrap();
+    let mut h = open_again(dir, one);
+    until(&mut h, "reprise", |a| !a.dialogs.is_empty());
+    shot(&mut h, "v8-reprise");
+    assert_eq!(marks(&h, ids[0]).rating, 0, "revenu à la sauvegarde");
+    assert_eq!(h.state().engine.backups().iter().filter(|b| b.aside).count(), 1);
+    assert!(!h.dir.join("home/import-en-cours.jsonl").exists());
+    press(&mut h, "Reprendre…");
+    assert!(h.state().import.is_some() && h.state().dialogs.is_empty());
+    key(&mut h, Key::Escape);
+}
+
+/// Identifiant du disque qui contient le dossier temporaire.
+fn volume_of_home() -> String {
+    let list = platform().volumes();
+    platform::volume_of(&list, &std::env::temp_dir().canonicalize().unwrap()).unwrap().uuid.clone()
+}

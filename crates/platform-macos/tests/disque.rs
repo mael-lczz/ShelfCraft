@@ -2,8 +2,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg(target_os = "macos")]
 
+use shelfcraft_core::PhotoId;
 use shelfcraft_core::settings::{HOME_VAR, XmpMode};
-use shelfcraft_engine::{Change, Engine, Options};
+use shelfcraft_engine::{Change, Engine, Naming, Options, SortAsk, SortHow};
 use shelfcraft_platform_macos::Mac;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,10 +53,28 @@ fn cycle(format: &str) {
 
     // SAFETY: ce fichier ne contient qu'un test, seul à toucher l'environnement.
     unsafe { std::env::set_var(HOME_VAR, dir.join("home")) };
-    let e = Engine::open(Arc::new(Mac), Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Default::default() }, || {}).map_err(|e| e.to_string()).unwrap();
+    let e = Engine::open(Arc::new(Mac), Options { xmp: XmpMode::Auto, french_labels: false, cache_mb: 1000, access: Default::default(), backups: 3 }, || {}).map_err(|e| e.to_string()).unwrap();
     e.add_source(&first.join("Photos"), false).unwrap();
     wait("indexation", || e.progress().is_none() && e.library().visible().filter(|p| p.ready).count() == 3);
     let id = e.library().visible().next().unwrap().id;
+
+    // Des noms étranges, renommés puis remis, sur un disque qui ne sait pas forcément renommer sans risque.
+    image::RgbImage::from_pixel(300, 200, image::Rgb([3, 9, 27])).save(first.join("Photos/Été 🦔.jpg")).unwrap();
+    wait("photo ajoutée", || e.progress().is_none() && e.library().visible().filter(|p| p.ready).count() == 4);
+    let all: Vec<PhotoId> = e.library().visible().map(|p| p.id).collect();
+    let names = || e.library().visible().map(|p| p.name.clone()).collect::<std::collections::BTreeSet<_>>();
+    let was = names();
+    let how = SortHow::Rename(Naming { template: "Mer 🌊 {counter:2}".into(), first: 1, ..Default::default() }, Default::default());
+    let op = e.apply_sort(Arc::new(e.simulate(&SortAsk { name: "x".into(), photos: all, how }).unwrap()), false).unwrap();
+    wait("renommage", || !e.sorting());
+    assert!(e.sort_state().unwrap().errors.is_empty() && names().iter().all(|n| n.starts_with("Mer 🌊 0")), "{:?}", names());
+    e.undo_operation(op, false).unwrap();
+    wait("retour", || !e.sorting());
+    assert_eq!((names(), hash(&first)), (was, before.clone()));
+    let odd = e.library().visible().find(|p| p.name.contains('🦔')).unwrap().id;
+    std::fs::remove_file(e.path(odd).unwrap()).unwrap();
+    wait("retirée", || e.library().get(odd).is_some_and(|p| p.missing));
+    e.forget_missing(&[odd]);
 
     // L'app ne doit pas empêcher l'éjection : sans `-force`, elle échouerait sur un fichier ouvert.
     hdiutil(&["detach", &s(&first), "-quiet"]);
