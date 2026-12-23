@@ -1,0 +1,52 @@
+name = "Mon site"
+top = 5.0
+sides = 5.0
+bottom = 22.0
+fill = "color"
+color = "#ffffff"
+radius = 0.0
+shadow = 0.0
+shadow_size = 4.0
+spot = "below"
+inset = 5.0
+shade = 0.0
+logo = "none"
+logo_size = 7.0
+logo_tint = false
+author = ""
+place = ""
+words = ""
+when = "long"
+
+[output]
+ratio = "photo"
+crop = false
+long = 2048
+format = "jpeg"
+quality = 92
+space = "photo"
+exif = true
+gps = false
+name = "{nom d'origine}_cadre"
+
+[[lines]]
+text = "{boîtier}"
+font = "Inter"
+weight = 600
+italic = false
+size = 3.5999999046325684
+leading = 1.399999976158142
+opacity = 100.0
+align = "center"
+beside = false
+
+[[lines]]
+text = "{focale} · f/{ouverture} · {vitesse} · ISO {iso}"
+font = "Inter"
+weight = 400
+italic = false
+size = 2.799999952316284
+leading = 1.399999976158142
+opacity = 65.0
+align = "center"
+beside = false

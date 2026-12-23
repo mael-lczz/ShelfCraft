@@ -260,7 +260,7 @@ pub fn wait_for_catalog() {
 
 /// Un seul programme à la fois tient le catalogue : deux s'écraseraient leurs notes.
 fn only_one() -> Result<(std::fs::File, Option<u32>), OpenError> {
-    let other = |e: std::io::Error| OpenError::Other(e.to_string());
+    let other = |e: std::io::Error| OpenError::Other(io_text(&e));
     let dir = settings::data_dir();
     std::fs::create_dir_all(&dir).map_err(other)?;
     let mut f = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join("verrou")).map_err(other)?;
@@ -407,7 +407,7 @@ impl Engine {
 
     /// Volume et chemin relatif d'un dossier du disque.
     fn place(&self, path: &Path) -> Result<(Volume, String), String> {
-        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let path = path.canonicalize().map_err(|e| io_text(&e))?;
         if !path.is_dir() {
             return Err(tr("Choisis un dossier.").into());
         }
@@ -591,7 +591,7 @@ impl Engine {
         self.inner.cache.size()
     }
     pub fn clear_cache(&self) -> Result<(), String> {
-        self.inner.cache.clear().map_err(|e| e.to_string())?;
+        self.inner.cache.clear().map_err(|e| io_text(&e))?;
         self.inner.refill.store(true, Ordering::Relaxed);
         Ok(())
     }

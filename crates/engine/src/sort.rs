@@ -7,7 +7,7 @@
 
 use crate::import::{Fail, bump, copy_file, stems};
 use crate::rules::{Sim, find_collection};
-use crate::scan::{io_text, mtime};
+use crate::scan::mtime;
 use crate::{Action, Engine, Inner, Phase, lock};
 use shelfcraft_catalog::Write;
 use shelfcraft_core::rules::{Act, Clash};

@@ -143,7 +143,7 @@ impl Browse {
                 Err(e) => {
                     // Un sous-dossier interdit ne cache pas le reste.
                     if first {
-                        self.change(|s| s.error = Some(crate::scan::io_text(&e)));
+                        self.change(|s| s.error = Some(shelfcraft_core::io_text(&e)));
                     }
                     first = false;
                     continue;

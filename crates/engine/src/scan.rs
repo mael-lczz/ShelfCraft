@@ -271,10 +271,6 @@ impl Inner {
     }
 }
 
-pub fn io_text(e: &std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::PermissionDenied { tr("macOS refuse l'accès. Autorise ShelfCraft dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers.").into() } else { e.to_string() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

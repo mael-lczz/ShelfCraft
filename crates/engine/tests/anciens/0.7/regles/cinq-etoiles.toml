@@ -1,0 +1,18 @@
+name = "Cinq étoiles"
+mode = "first"
+clash = "number"
+
+[[rule]]
+name = ""
+enabled = true
+match = "all"
+
+[[rule.if]]
+field = "rating"
+is = "min"
+value = "5"
+
+[rule.then]
+do = "move"
+disk = "A"
+folder = "Photos/Rangé"

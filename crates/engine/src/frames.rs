@@ -210,7 +210,7 @@ impl Inner {
             x.logos.iter().filter_map(|l| Some((score(l)?, l.file.clone()))).max_by_key(|l| l.0)
         };
         let Some((_, file)) = best else { return Ok(None) };
-        let data = std::fs::read(logos_dir().join(&file)).map_err(|e| format!("{file} : {e}"))?;
+        let data = std::fs::read(logos_dir().join(&file)).map_err(|e| format!("{file} : {}", io_text(&e)))?;
         Logo::read(&data, fonts).map(Some).map_err(|e| format!("{file} : {e}"))
     }
 
@@ -302,8 +302,8 @@ impl Inner {
         static N: AtomicUsize = AtomicUsize::new(0);
         let tmp = dir.join(format!("{TEMP}{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let r = (|| {
-            let mut f = std::fs::File::options().write(true).create_new(true).open(&tmp).map_err(|e| crate::scan::io_text(&e))?;
-            f.write_all(data).and_then(|_| f.sync_all()).map_err(|e| crate::scan::io_text(&e))?;
+            let mut f = std::fs::File::options().write(true).create_new(true).open(&tmp).map_err(|e| shelfcraft_core::io_text(&e))?;
+            f.write_all(data).and_then(|_| f.sync_all()).map_err(|e| shelfcraft_core::io_text(&e))?;
             drop(f);
             let mut name = stem.to_string();
             for _ in 0..10_000 {
@@ -313,7 +313,7 @@ impl Inner {
                     match self.sys.rename_new(&tmp, &to) {
                         Ok(()) => return Ok(to),
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                        Err(e) => return Err(crate::scan::io_text(&e)),
+                        Err(e) => return Err(shelfcraft_core::io_text(&e)),
                     }
                 }
                 name = bump(stem, &stems(dir), 1);
@@ -446,7 +446,7 @@ impl Engine {
         let mut x = lock(&self.inner.frames.extras);
         f(&mut x);
         let json = serde_json::to_vec_pretty(&*x).map_err(|e| e.to_string())?;
-        settings::write_atomic(&extras_path(), &json).map_err(|e| e.to_string())
+        settings::write_atomic(&extras_path(), &json).map_err(|e| io_text(&e))
     }
     /// Nom à afficher pour chaque appareil renommé.
     pub fn camera_names(&self) -> BTreeMap<String, String> {
@@ -467,11 +467,11 @@ impl Engine {
     }
     /// Copie un SVG ou un PNG parmi les logos. Son nom sert de marque au départ.
     pub fn import_logo(&self, from: &Path) -> Result<(), String> {
-        let data = std::fs::read(from).map_err(|e| e.to_string())?;
+        let data = std::fs::read(from).map_err(|e| io_text(&e))?;
         Logo::read(&data, &self.inner.frames.fonts())?;
         let stem = from.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let ext = if data.starts_with(b"\x89PNG") { "png" } else { "svg" };
-        std::fs::create_dir_all(logos_dir()).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(logos_dir()).map_err(|e| io_text(&e))?;
         let to = self.inner.put_new(&logos_dir(), &stem, ext, &data)?;
         let file = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.edit_extras(|x| x.logos.push(LogoFile { file, cameras: stem.replace(['-', '_'], " ") }))
@@ -504,10 +504,10 @@ impl Engine {
     }
     /// Copie une police parmi celles de l'app. Renvoie sa famille.
     pub fn import_font(&self, from: &Path) -> Result<String, String> {
-        let data = std::fs::read(from).map_err(|e| e.to_string())?;
+        let data = std::fs::read(from).map_err(|e| io_text(&e))?;
         let family = Fonts::family_of(&data)?;
         let ext = if data.starts_with(b"OTTO") { "otf" } else { "ttf" };
-        std::fs::create_dir_all(fonts_dir()).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(fonts_dir()).map_err(|e| io_text(&e))?;
         self.inner.put_new(&fonts_dir(), &from.file_stem().unwrap_or_default().to_string_lossy(), ext, &data)?;
         *lock(&self.inner.frames.fonts) = None;
         *lock(&self.inner.frames.families) = None;
@@ -543,7 +543,7 @@ impl Engine {
         if r.state.as_ref().is_some_and(|s| s.phase == Phase::Running) {
             return Err(tr("Un export de cadres est déjà en cours.").into());
         }
-        std::fs::create_dir_all(&job.folder).map_err(|e| tf!("Dossier impossible à créer : {e}", e = crate::scan::io_text(&e)))?;
+        std::fs::create_dir_all(&job.folder).map_err(|e| tf!("Dossier impossible à créer : {e}", e = shelfcraft_core::io_text(&e)))?;
         if let Some(t) = r.thread.take() {
             let _ = t.join();
         }

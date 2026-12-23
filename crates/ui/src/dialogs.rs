@@ -15,6 +15,9 @@ pub enum Dialog {
     /// Proposition, au premier lancement, de connecter les agents installés.
     Agents,
     Settings(Page),
+    Welcome(crate::welcome::Welcome),
+    /// Aide-mémoire des raccourcis ; `true` dès sa deuxième image.
+    Cheat(bool),
     RemoveSource(i64, String),
     Forget(Vec<PhotoId>),
     /// Un disque vient d'être branché ; que faire la prochaine fois.
@@ -57,6 +60,8 @@ impl App {
         let max = ctx.content_rect().width() - 60.0;
         let width = match &d {
             Dialog::Settings(_) => max.min(760.0),
+            Dialog::Cheat(_) => max.min(940.0),
+            Dialog::Welcome(_) => max.min(470.0),
             Dialog::Collection(c) if matches!(c.content, shelfcraft_core::Content::Smart(_)) => max.min(640.0),
             Dialog::Sort(_) | Dialog::Operations(_) | Dialog::AgentAsk(Request::Sort(_) | Request::Rewrite(_) | Request::Trash(_), _) | Dialog::Rewrite(_) | Dialog::Trash(_) | Dialog::Catalog(_) => max.min(620.0),
             _ => max.min(430.0),
@@ -112,6 +117,13 @@ impl App {
                         self.agents_asked();
                     }
                 }
+                Dialog::Welcome(w) => {
+                    close |= self.welcome_body(ui, w, enter);
+                    if esc {
+                        self.end_welcome();
+                    }
+                }
+                Dialog::Cheat(seen) => close |= self.cheat_body(ui, std::mem::replace(seen, true)) || enter,
                 Dialog::RemoveSource(id, name) => {
                     ui.heading(tf!("Retirer « {dossier} » ?", dossier = name));
                     ui.label(tr("Le dossier et ses photos restent sur ton disque. Les notes sont gardées si tu l'ajoutes à nouveau, et ⌘Z annule."));

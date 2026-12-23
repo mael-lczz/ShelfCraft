@@ -1,0 +1,20 @@
+{
+  "lang": "en",
+  "theme": "light",
+  "cache_mb": 5000,
+  "xmp": "auto",
+  "french_labels": false,
+  "auto_advance": false,
+  "shortcuts": {},
+  "sort": {
+    "key": "taken",
+    "descending": false
+  },
+  "thumb": 240.0,
+  "filmstrip": true,
+  "left": true,
+  "right": true,
+  "overlays": true,
+  "filter_bar": true,
+  "agents_asked": false
+}

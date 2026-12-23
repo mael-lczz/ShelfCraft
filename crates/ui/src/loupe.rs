@@ -279,9 +279,11 @@ impl App {
             (tr("Aucune photo ici"), if matches!(self.scope, Scope::Collection(_)) && self.filter.is_empty() { tr("Cette collection est vide. Glisse des photos sur son nom, ou choisis-la dans leur menu.") } else { tr("Aucune photo ne correspond à ce dossier et à ces filtres.") })
         };
         paint_text(ui.painter(), Rect::from_center_size(r.center() - vec2(0.0, 34.0), vec2(r.width(), 24.0)), title, 18.0, theme::text(), Align2::CENTER_CENTER);
-        let g = ui.painter().layout(text.into(), FontId::proportional(13.0), theme::faint(), 380.0);
+        let mut job = egui::text::LayoutJob::simple(text.into(), FontId::proportional(13.0), theme::faint(), 380.0);
+        job.halign = egui::Align::Center;
+        let g = ui.painter().layout_job(job);
         let h = g.size().y;
-        ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.center().y - 14.0), g, theme::faint());
+        ui.painter().galley(pos2(r.center().x, r.center().y - 14.0), g, theme::faint());
         let b = Rect::from_center_size(r.center() + vec2(0.0, h + 14.0), vec2(230.0, 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(b).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)), |ui| {
             if none && !busy {

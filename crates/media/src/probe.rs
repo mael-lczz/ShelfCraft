@@ -2,7 +2,7 @@
 
 use crate::read::{FileAt, Part, ReadAt};
 use crate::{exif, isobmff, jpeg, tiff::Tiff};
-use shelfcraft_core::{Kind, Shot, tr};
+use shelfcraft_core::{Kind, Shot, io_text, tr};
 use std::path::Path;
 
 /// JPEG embarqué.
@@ -37,17 +37,6 @@ impl Probe {
     /// Le plus petit aperçu qui couvre `side` pixels, sinon le plus grand.
     pub fn best(&self, side: u32) -> Option<Preview> {
         self.previews.iter().find(|p| p.w.max(p.h) >= side).or(self.previews.last()).copied()
-    }
-}
-
-/// Message d'une erreur de lecture.
-pub fn io_text(e: &std::io::Error) -> String {
-    use std::io::ErrorKind::*;
-    match e.kind() {
-        NotFound => tr("Fichier introuvable.").into(),
-        PermissionDenied => tr("macOS refuse l'accès à ce fichier.").into(),
-        UnexpectedEof => tr("Fichier incomplet.").into(),
-        _ => e.to_string(),
     }
 }
 

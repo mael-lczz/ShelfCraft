@@ -71,6 +71,8 @@ pub struct Settings {
     pub filter_bar: bool,
     /// Un RAW et son JPEG forment une pile.
     pub pairs: bool,
+    /// L'accueil a été vu, ou passé.
+    pub welcomed: bool,
     /// La connexion des agents IA a été proposée.
     pub agents_asked: bool,
     /// Ce que les agents peuvent faire.
@@ -115,6 +117,7 @@ impl Default for Settings {
             fields: crate::field::panel(),
             filter_bar: true,
             pairs: true,
+            welcomed: false,
             agents_asked: false,
             agent_access: Access::Full,
             offer: Offer::default(),
@@ -142,7 +145,7 @@ impl Settings {
     }
     pub fn save(&self) -> Result<(), String> {
         let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        write_atomic(&Self::path(), &json).map_err(|e| format!("{} : {e}", Self::path().display()))
+        write_atomic(&Self::path(), &json).map_err(|e| format!("{} : {}", Self::path().display(), crate::io_text(&e)))
     }
     pub fn ui_lang(&self) -> Lang {
         self.lang.unwrap_or_else(|| if std::env::var_os("SHELFCRAFT_LANG").is_some() { Lang::system() } else { Lang::FR })

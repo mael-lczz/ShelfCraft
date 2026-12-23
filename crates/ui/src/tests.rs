@@ -109,6 +109,16 @@ fn shot(h: &mut H, name: &str) {
     }
 }
 
+/// Chaque langue dans chaque thème.
+const LOOKS: [(&str, Theme, &str); 4] = [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en"), ("-light-fr", Theme::Light, "fr"), ("-dark-en", Theme::Dark, "en")];
+
+fn look(h: &mut H, theme: Theme, lang: &str) {
+    i18n::set_ui(Lang::from_code(lang).unwrap());
+    h.state_mut().settings.theme = theme;
+    let ctx = h.ctx.clone();
+    crate::theme::choose(&ctx, theme);
+}
+
 fn run(h: &mut H, c: Cmd) {
     let ctx = h.ctx.clone();
     h.state_mut().run(&ctx, c);
@@ -350,6 +360,91 @@ fn bibliotheque_vide() {
     shot(&mut h, "vide");
 }
 
+/// L'accueil ne vient qu'une fois, jamais à qui se sert déjà de l'app, et Échap le passe.
+#[test]
+fn accueil() {
+    let mut h = harness("accueil", 3);
+    h.state_mut().first_open();
+    assert!(h.state().dialogs.is_empty() && h.state().settings.welcomed, "des dossiers sont déjà suivis");
+    drop(h);
+
+    let mut h = harness("accueil2", 0);
+    h.state_mut().first_open();
+    h.run_steps(3);
+    h.get_by_label("English").click();
+    h.run_steps(3);
+    h.get_by_label("Light").click();
+    h.run_steps(3);
+    assert_eq!((h.state().settings.lang, h.state().settings.theme), (Some(Lang::EN), Theme::Light));
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    let dir = h.dir.join("Photos");
+    h.state_mut().add_folders(std::slice::from_ref(&dir));
+    h.run_steps(3);
+    assert!(h.query_by_label("Add another folder…").is_some());
+    h.get_by_label("Back").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Welcome to ShelfCraft").is_some());
+    // Entrée avance ; les raccourcis de tri dorment pendant ce temps.
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Enter);
+    assert!(h.query_by_label("Cull with the keyboard").is_some());
+    assert!(!h.state().settings.welcomed);
+    key(&mut h, Key::Escape);
+    assert!(h.state().dialogs.is_empty() && h.state().settings.welcomed && Settings::load().welcomed);
+    h.state_mut().first_open();
+    assert!(h.state().dialogs.is_empty(), "une seule fois");
+    run(&mut h, Cmd::Welcome);
+    assert_eq!(h.state().dialogs.len(), 1, "mais le menu Aide le rouvre");
+    i18n::set_ui(Lang::FR);
+}
+
+/// ⌘/ ouvre et ferme l'aide-mémoire, qui suit les raccourcis modifiés.
+#[test]
+fn aide_memoire() {
+    let mut h = harness("aide", 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    h.run_steps(3);
+    assert!(h.query_by_label("Retenir : P").is_some());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty());
+    h.state_mut().settings.shortcuts = [("Flag(Pick)".to_string(), "Shift+P".to_string()), ("Compare".into(), String::new())].into();
+    crate::commands::set_custom(&h.state().settings.shortcuts);
+    run(&mut h, Cmd::Cheat);
+    assert!(h.query_by_label("Retenir : P").is_none());
+    let sheet = crate::welcome::sheet();
+    assert!(!sheet.iter().flatten().flat_map(|g| &g.1).any(|l| l.0 == "Comparaison"), "sans touche, sans ligne");
+    h.get_by_label("Modifier les raccourcis…").click();
+    h.run_steps(3);
+    assert!(matches!(h.state().dialogs[..], [crate::dialogs::Dialog::Settings(Page::Keys)]));
+    crate::commands::set_custom(&Default::default());
+}
+
+/// Les écrans de la V0.9, dans chaque langue et chaque thème.
+#[test]
+fn captures_accueil() {
+    if std::env::var_os("SHELFCRAFT_SHOTS").is_none() {
+        return;
+    }
+    let mut h = harness("captures9", 0);
+    for (tag, theme, lang) in LOOKS {
+        look(&mut h, theme, lang);
+        h.run_steps(3);
+        shot(&mut h, &format!("v9-vide{tag}"));
+        run(&mut h, Cmd::Welcome);
+        for k in 1..=4 {
+            shot(&mut h, &format!("v9-accueil{k}{tag}"));
+            key(&mut h, Key::Enter);
+        }
+        h.state_mut().dialogs.clear();
+        run(&mut h, Cmd::Cheat);
+        shot(&mut h, &format!("v9-aide{tag}"));
+        key(&mut h, Key::Escape);
+    }
+    i18n::set_ui(Lang::FR);
+}
+
 /// Cent mille photos d'un disque débranché : l'interface doit rester sous 8 ms par image (120 Hz).
 /// Mesure en version optimisée : `cargo test --release -p shelfcraft-ui cent_mille -- --ignored --nocapture`.
 #[test]
@@ -540,7 +635,7 @@ fn captures_organisation() {
     e.collect(QUICK, &all[1..3], true, false).unwrap();
     e.mark(&all[..4], &shelfcraft_engine::Change::Rating(4), false);
     e.stack(&all[4..7.min(all.len())], true, false).unwrap();
-    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+    for (tag, theme, lang) in LOOKS {
         i18n::set_ui(Lang::from_code(lang).unwrap());
         h.state_mut().settings.theme = theme;
         let ctx = h.ctx.clone();
@@ -1186,7 +1281,7 @@ fn captures_rangement() {
     };
     e.save_rule_set(None, set).unwrap();
     settle(&mut h);
-    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+    for (tag, theme, lang) in LOOKS {
         i18n::set_ui(Lang::from_code(lang).unwrap());
         h.state_mut().settings.theme = theme;
         let ctx = h.ctx.clone();
@@ -1325,7 +1420,7 @@ fn captures_cadres() {
     std::fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="#0a7d75"/><path d="M25 65 45 35 58 52 66 42 80 65Z" fill="#fff"/></svg>"##).unwrap();
     e.import_logo(&svg).unwrap();
     e.save_frame_preset(None, Frame2 { name: "Mon site".into(), ..frame::model(frame::Model::Band) }).unwrap();
-    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+    for (tag, theme, lang) in LOOKS {
         i18n::set_ui(Lang::from_code(lang).unwrap());
         h.state_mut().settings.theme = theme;
         let ctx = h.ctx.clone();
@@ -1531,7 +1626,7 @@ fn captures_masse() {
     let all = h.state().photos.clone();
     h.state().engine.mark(&all[..2], &shelfcraft_engine::Change::Rating(4), false);
     settle(&mut h);
-    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+    for (tag, theme, lang) in LOOKS {
         i18n::set_ui(Lang::from_code(lang).unwrap());
         h.state_mut().settings.theme = theme;
         let ctx = h.ctx.clone();
@@ -1702,7 +1797,7 @@ fn captures_agents() {
     h.state_mut().add_folders(std::slice::from_ref(&photos));
     settle(&mut h);
     let ids = h.state().photos.clone();
-    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+    for (tag, theme, lang) in LOOKS {
         i18n::set_ui(Lang::from_code(lang).unwrap());
         h.state_mut().settings.theme = theme;
         let ctx = h.ctx.clone();
@@ -1993,7 +2088,7 @@ fn catalogue_abime() {
     let file = shelfcraft_catalog::path();
     std::fs::write(&file, "ceci n'est plus un catalogue. ".repeat(100)).unwrap();
     let broken = std::fs::read(&file).unwrap();
-    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+    for (tag, theme, lang) in LOOKS {
         i18n::set_ui(Lang::from_code(lang).unwrap());
         let mut h = Harness::builder().with_size(vec2(1100.0, 700.0)).wgpu().build_eframe(move |cc| {
             crate::theme::install(&cc.egui_ctx);

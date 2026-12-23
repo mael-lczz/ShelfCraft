@@ -1,5 +1,17 @@
 # Versions
 
+## 0.9.0, décembre 2026
+
+Un premier lancement guidé, et les finitions avant la 1.0.
+
+- Accueil au premier lancement : langue et thème, premier dossier, raccourcis essentiels, agents IA. Il se passe d'un clic et se retrouve dans le menu Aide.
+- Aide-mémoire des raccourcis (`⌘/`), qui suit ceux que vous avez modifiés.
+- Menu Aide complété. Un test vérifie que chaque commande se trouve dans un menu.
+- Erreurs de fichiers dites simplement, en français et en anglais : disque plein, lecture seule, fichier introuvable…
+- Format du catalogue, des règles et des cadres désormais stable : les fichiers écrits par chaque version, de la 0.1 à la 0.8, sont rouverts par un test.
+- Corrigé : en anglais, « Sélection » s'affichait « Select » dans Ranger et Renommer.
+- Corrigé : texte mal centré dans une bibliothèque vide.
+
 ## 0.8.0, décembre 2026
 
 Rapide avec 100 000 photos, et solide quand tout s'arrête.

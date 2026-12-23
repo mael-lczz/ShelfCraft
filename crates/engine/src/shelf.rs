@@ -37,7 +37,7 @@ impl<T: Named> Shelf<T> {
             if path.extension().is_none_or(|x| x != "toml") || name.starts_with('.') {
                 continue;
             }
-            match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| read(&t)) {
+            match std::fs::read_to_string(&path).map_err(|e| io_text(&e)).and_then(|t| read(&t)) {
                 Ok(v) => s.list.push((path, v)),
                 Err(e) => s.broken.push(format!("{name} : {e}")),
             }
@@ -73,7 +73,7 @@ impl<T: Named> Shelf<T> {
         let free = |p: &Path| Some(p) == current.as_deref() || !p.exists();
         // Un fichier illisible ou posé là par l'utilisateur n'est jamais remplacé.
         let path = (0..).map(|n| dir::<T>().join(if n == 0 { format!("{stem}.toml") } else { format!("{stem}-{n}.toml") })).find(|p| free(p)).unwrap_or_default();
-        settings::write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+        settings::write_atomic(&path, text.as_bytes()).map_err(|e| io_text(&e))?;
         if let Some(c) = current.filter(|c| *c != path) {
             let _ = std::fs::remove_file(c);
         }

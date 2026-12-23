@@ -93,8 +93,7 @@ impl App {
         });
     }
 
-    fn settings_general(&mut self, ui: &mut Ui) {
-        section(ui, tr("Langue de l'interface"));
+    pub fn lang_row(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let now = i18n::ui();
             for l in Lang::all() {
@@ -103,7 +102,9 @@ impl App {
                 }
             }
         });
-        section(ui, tr("Thème"));
+    }
+
+    pub fn theme_row(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for (t, l) in [(Theme::Dark, tr("Sombre")), (Theme::Light, tr("Clair")), (Theme::System, tr("Comme le système"))] {
                 if ui.selectable_label(self.settings.theme == t, l).clicked() && self.settings.theme != t {
@@ -113,6 +114,13 @@ impl App {
                 }
             }
         });
+    }
+
+    fn settings_general(&mut self, ui: &mut Ui) {
+        section(ui, tr("Langue de l'interface"));
+        self.lang_row(ui);
+        section(ui, tr("Thème"));
+        self.theme_row(ui);
         divider(ui);
         section(ui, tr("Tri au clavier"));
         let mut on = self.settings.auto_advance;

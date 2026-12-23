@@ -27,6 +27,7 @@ mod sort;
 mod textures;
 mod theme;
 mod views;
+mod welcome;
 mod widgets;
 
 pub use app::{App, Start, start};

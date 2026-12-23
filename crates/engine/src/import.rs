@@ -220,11 +220,11 @@ pub(crate) struct Job<'a> {
 
 /// Copie `from` dans `tmp` et vérifie en relisant le disque.
 pub(crate) fn copy_file(sys: &dyn Platform, from: &Path, tmp: &Path, stop: &AtomicBool, step: &mut dyn FnMut(u64)) -> Result<(), Fail> {
-    let read = |e: std::io::Error| Fail::Skip(tf!("Lecture impossible : {e}", e = crate::scan::io_text(&e)));
+    let read = |e: std::io::Error| Fail::Skip(tf!("Lecture impossible : {e}", e = shelfcraft_core::io_text(&e)));
     let write = |e: std::io::Error| match e.kind() {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Fail::Stop(tr("Le disque de destination est plein. Ce qui est déjà copié est complet.").into()),
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Fail::Stop(tr("Le dossier de destination est en lecture seule.").into()),
-        _ => Fail::Skip(tf!("Écriture impossible : {e}", e = e)),
+        _ => Fail::Skip(tf!("Écriture impossible : {e}", e = io_text(&e))),
     };
     let mut src = File::open(from).map_err(read)?;
     let meta = src.metadata().map_err(read)?;
@@ -315,7 +315,7 @@ impl Inner {
         }
         name(self, dir, g, &temps, trace).map_err(|e| {
             clean();
-            (g.stem.clone(), Fail::Skip(tf!("Écriture impossible : {e}", e = e)))
+            (g.stem.clone(), Fail::Skip(tf!("Écriture impossible : {e}", e = io_text(&e))))
         })
     }
 }
@@ -399,7 +399,7 @@ impl Job<'_> {
                 if !o.dest.is_dir() {
                     return Err(tr("Le dossier de destination n'est plus accessible.").into());
                 }
-                std::fs::create_dir_all(&dir).map_err(|e| tf!("Dossier impossible à créer : {e}", e = crate::scan::io_text(&e)))?;
+                std::fs::create_dir_all(&dir).map_err(|e| tf!("Dossier impossible à créer : {e}", e = shelfcraft_core::io_text(&e)))?;
                 sweep(&dir);
                 // Les dossiers intermédiaires, pour que l'arborescence soit complète.
                 let mut up = self.to.1.clone();

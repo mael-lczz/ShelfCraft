@@ -77,6 +77,11 @@ pub enum Cmd {
     Sort(SortKey),
     SortReverse,
     Shortcuts,
+    /// Aide-mémoire des raccourcis.
+    Cheat,
+    Welcome,
+    /// Le README, dans le navigateur.
+    Guide,
     Agents,
     About,
 }
@@ -160,9 +165,9 @@ pub fn place(key: Key, physical: Option<Key>) -> Key {
 /// Cette frappe est-elle ce raccourci ?
 pub fn hit(s: &KeyboardShortcut, key: Key, physical: Option<Key>, m: Modifiers) -> bool {
     let k = place(key, physical);
-    let same = k == s.logical_key || s.logical_key == Key::Plus && k == Key::Equals;
-    // Maj ne change rien aux chiffres, ni à « + », qui en a besoin sur certains claviers.
-    let free = is_digit(k) || s.logical_key == Key::Plus;
+    let same = k == s.logical_key || s.logical_key == Key::Plus && k == Key::Equals || s.logical_key == Key::Slash && k == Key::Questionmark;
+    // Maj ne change rien aux chiffres, ni à « + » et « / », qui en ont besoin sur certains claviers.
+    let free = is_digit(k) || matches!(s.logical_key, Key::Plus | Key::Slash);
     same && m.command == s.modifiers.command && m.alt == s.modifiers.alt && (free || m.shift == s.modifiers.shift) && (m.command || !m.ctrl)
 }
 
@@ -192,6 +197,7 @@ pub fn default_shortcut(cmd: &Cmd) -> Option<KeyboardShortcut> {
         Cmd::SaveMetadata => (CMD, Key::S),
         Cmd::Reveal => (CMD, Key::R),
         Cmd::Settings => (CMD, Key::Comma),
+        Cmd::Cheat => (CMD, Key::Slash),
         Cmd::Quit => (CMD, Key::Q),
         Cmd::Undo => (CMD, Key::Z),
         Cmd::Redo => (CMD_SHIFT, Key::Z),
@@ -245,6 +251,7 @@ pub fn keys_text(s: &KeyboardShortcut) -> String {
         Key::Plus => "+",
         Key::Minus => "-",
         Key::Comma => ",",
+        Key::Slash => "/",
         Key::Backslash => "\\",
         Key::OpenBracket => "[",
         Key::CloseBracket => "]",
@@ -267,7 +274,7 @@ pub fn bindable() -> Vec<Cmd> {
     v.extend(crate::docks::Pane::PANELS.map(Pane));
     v.extend((0..BUILTIN.len()).map(Space));
     v.extend([SaveSpace, ResetSpace, NewCollection, NewSmart, NewSet, ExportCollections, ImportCollections, Stack, Unstack, StackToggle, StackCover, StacksOpen, StacksClose, Pairs]);
-    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, RenameFiles, RotateFiles, EmbedNotes, Duplicates, Frames, ExportFrames, Rescan, Catalog, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Agents, Quit]);
+    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, RenameFiles, RotateFiles, EmbedNotes, Duplicates, Frames, ExportFrames, Rescan, Catalog, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Cheat, Welcome, Guide, Agents, About, Quit]);
     v.extend(SortKey::ALL.map(Sort));
     v.push(SortReverse);
     v
@@ -345,7 +352,10 @@ pub fn label(cmd: &Cmd) -> String {
         Cmd::Overlays => tr("Infos sur les photos"),
         Cmd::Sort(k) => return tf!("Trier par {critère}", critère = k.name().to_lowercase()),
         Cmd::SortReverse => tr("Inverser le tri"),
-        Cmd::Shortcuts => tr("Raccourcis clavier…"),
+        Cmd::Shortcuts => tr("Modifier les raccourcis…"),
+        Cmd::Cheat => tr("Aide-mémoire des raccourcis"),
+        Cmd::Welcome => tr("Revoir l'accueil…"),
+        Cmd::Guide => tr("Guide sur Internet"),
         Cmd::Agents => tr("Agents IA…"),
         Cmd::About => tr("À propos de ShelfCraft"),
     }
@@ -456,7 +466,7 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
             ],
         ),
         (Top::Window, tr("Fenêtre"), vec![]),
-        (Top::Help, tr("Aide"), vec![i(Cmd::Shortcuts), i(Cmd::Agents)]),
+        (Top::Help, tr("Aide"), vec![i(Cmd::Cheat), i(Cmd::Shortcuts), Sep, i(Cmd::Guide), i(Cmd::Welcome), i(Cmd::Agents)]),
     ]
 }
 
@@ -489,5 +499,29 @@ mod tests {
         assert!(hit(&s(Cmd::Zoom), Key::Z, Some(Key::W), Modifiers::NONE));
         assert!(!hit(&s(Cmd::Zoom), Key::W, Some(Key::Z), Modifiers::NONE));
         assert!(!hit(&s(Cmd::Undo), Key::Z, None, CMD_SHIFT));
+        // « / » demande Maj sur un AZERTY, pas sur un QWERTY.
+        assert!(hit(&s(Cmd::Cheat), Key::Slash, Some(Key::Period), CMD_SHIFT) && hit(&s(Cmd::Cheat), Key::Slash, None, CMD));
+    }
+
+    /// Toute commande se trouve dans un menu, une seule fois.
+    #[test]
+    fn menus_complets() {
+        fn walk(l: &[Entry], out: &mut Vec<String>) {
+            for e in l {
+                match e {
+                    Entry::Item { cmd, .. } => out.push(id(cmd)),
+                    Entry::Sub(_, l) => walk(l, out),
+                    Entry::Sep => {}
+                }
+            }
+        }
+        let st = MenuState { undo: None, redo: None, sort: Default::default(), filter_bar: true, left: true, right: true, filmstrip: true, overlays: true, pairs: true, panes: vec![], spaces: BUILTIN.map(|b| b.1.to_string()).into(), space: None, auto_advance: false, lang: Lang::FR, keys: 0 };
+        let mut seen = Vec::new();
+        menus(&st).iter().for_each(|m| walk(&m.2, &mut seen));
+        // Dans le menu de l'app.
+        seen.extend([Cmd::Settings, Cmd::About, Cmd::Quit].map(|c| id(&c)));
+        for c in bindable() {
+            assert_eq!(seen.iter().filter(|s| **s == id(&c)).count(), 1, "{c:?}");
+        }
     }
 }

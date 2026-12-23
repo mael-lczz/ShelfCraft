@@ -5,7 +5,7 @@
 //! alors seulement la nouvelle version prend la place de l'ancienne, d'un seul coup. Une coupure
 //! laisse donc toujours l'une ou l'autre, entière.
 
-use crate::scan::{io_text, mtime};
+use crate::scan::mtime;
 use crate::sort::{Bad, Run, SortState};
 use crate::{Action, Engine, Inner, Phase, lock};
 use shelfcraft_catalog::Write;

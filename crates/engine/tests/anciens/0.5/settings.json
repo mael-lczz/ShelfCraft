@@ -1,0 +1,126 @@
+{
+  "lang": "en",
+  "theme": "light",
+  "cache_mb": 5000,
+  "xmp": "auto",
+  "french_labels": false,
+  "auto_advance": false,
+  "shortcuts": {},
+  "sort": {
+    "key": "taken",
+    "descending": false
+  },
+  "thumb": 240.0,
+  "filmstrip": true,
+  "overlays": true,
+  "info": 1,
+  "info_sets": [
+    [
+      "name",
+      "place",
+      "taken",
+      "exposure"
+    ],
+    [
+      "name",
+      "camera",
+      "lens",
+      "exposure",
+      "dimensions"
+    ]
+  ],
+  "fields": [
+    "camera",
+    "lens",
+    "focal",
+    "aperture",
+    "shutter",
+    "iso",
+    "ev",
+    "taken",
+    "gps",
+    "name",
+    "kind",
+    "dimensions",
+    "preview",
+    "size",
+    "folder",
+    "collections"
+  ],
+  "filter_bar": true,
+  "pairs": true,
+  "agents_asked": false,
+  "offer": "window",
+  "volumes": {},
+  "import": {
+    "dest": null,
+    "subfolders": true,
+    "folders": "{année}/{année}-{mois}-{jour}",
+    "rename": "{date}_{compteur}",
+    "date": "dashes",
+    "project": "",
+    "templates": [],
+    "rules": ""
+  },
+  "last_rules": "",
+  "frame": {
+    "name": "Polaroid",
+    "top": 5.0,
+    "sides": 5.0,
+    "bottom": 22.0,
+    "fill": "color",
+    "color": "#ffffff",
+    "radius": 0.0,
+    "shadow": 0.0,
+    "shadow_size": 4.0,
+    "spot": "below",
+    "inset": 5.0,
+    "shade": 0.0,
+    "logo": "none",
+    "logo_size": 7.0,
+    "logo_tint": false,
+    "author": "",
+    "place": "",
+    "words": "",
+    "when": "long",
+    "output": {
+      "ratio": "photo",
+      "crop": false,
+      "long": 2048,
+      "format": "jpeg",
+      "quality": 92,
+      "space": "photo",
+      "exif": true,
+      "gps": false,
+      "folder": null,
+      "name": "{nom d'origine}_cadre"
+    },
+    "lines": [
+      {
+        "text": "{boîtier}",
+        "font": "Inter",
+        "weight": 600,
+        "italic": false,
+        "size": 3.6,
+        "leading": 1.4,
+        "color": null,
+        "opacity": 100.0,
+        "align": "center",
+        "beside": false
+      },
+      {
+        "text": "{focale} · f/{ouverture} · {vitesse} · ISO {iso}",
+        "font": "Inter",
+        "weight": 400,
+        "italic": false,
+        "size": 2.8,
+        "leading": 1.4,
+        "color": null,
+        "opacity": 65.0,
+        "align": "center",
+        "beside": false
+      }
+    ]
+  },
+  "frame_preset": ""
+}

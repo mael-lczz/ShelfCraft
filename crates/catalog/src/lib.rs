@@ -172,7 +172,7 @@ pub fn path() -> PathBuf {
 impl Db {
     pub fn open(path: &Path) -> Result<Db, OpenError> {
         if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d).map_err(|e| OpenError::Other(e.to_string()))?;
+            std::fs::create_dir_all(d).map_err(|e| OpenError::Other(io_text(&e)))?;
         }
         if path.exists() {
             // En lecture seule d'abord : un format inconnu ne doit pas changer d'un octet.

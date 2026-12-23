@@ -6,7 +6,7 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.8.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.9.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 

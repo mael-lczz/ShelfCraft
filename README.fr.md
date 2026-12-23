@@ -6,7 +6,7 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.8.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.9.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 

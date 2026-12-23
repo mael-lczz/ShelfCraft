@@ -3,7 +3,7 @@
 
 use crate::{OpenError, VERSION, path};
 use rusqlite::{Connection, OpenFlags};
-use shelfcraft_core::{date, settings, tf, tr};
+use shelfcraft_core::{date, io_text, settings, tf, tr};
 use std::path::{Path, PathBuf};
 
 /// Copies automatiques et à la demande.
@@ -117,13 +117,13 @@ pub fn last() -> Option<i64> {
 /// Copie le catalogue, vérifie la copie, puis ne garde que les `keep` dernières. Se fait à côté de
 /// l'app qui tourne.
 pub fn make(keep: usize) -> Result<Backup, String> {
-    std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir()).map_err(|e| io_text(&e))?;
     let to = fresh(AUTO);
     let tmp = to.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
     let copied = read_only(&path()).and_then(|c| c.execute("VACUUM INTO ?1", [tmp.to_string_lossy()])).map_err(|e| e.to_string()).and_then(|_| verify(&tmp));
     let photos = copied.inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
-    std::fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &to).map_err(|e| io_text(&e))?;
     prune(AUTO, keep.max(1));
     Ok(Backup { at: date::now(), bytes: std::fs::metadata(&to).map_or(0, |m| m.len()), photos: Some(photos), aside: false, path: to })
 }
@@ -151,7 +151,7 @@ fn with_logs(p: &Path) -> [PathBuf; 3] {
 pub fn ask_restore(b: &Path) -> Result<(), String> {
     verify(b).map_err(|e| tf!("Cette sauvegarde est illisible : {e}", e = e))?;
     let name = b.file_name().and_then(|n| n.to_str()).filter(|_| b.parent() == Some(&dir())).ok_or(tr("Sauvegarde inconnue."))?;
-    settings::write_atomic(&order(), name.as_bytes()).map_err(|e| e.to_string())
+    settings::write_atomic(&order(), name.as_bytes()).map_err(|e| io_text(&e))
 }
 
 /// Au lancement, avant d'ouvrir : fait la restauration demandée. `None` : rien n'était demandé.
@@ -159,7 +159,7 @@ pub fn restore_if_asked() -> Option<Result<(), String>> {
     let name = std::fs::read_to_string(order()).ok()?;
     let from = dir().join(name.trim());
     let go = || -> Result<(), String> {
-        let io = |e: std::io::Error| e.to_string();
+        let io = |e: std::io::Error| io_text(&e);
         // Un nom seul, dans notre dossier : jamais un chemin venu d'ailleurs.
         if Path::new(name.trim()).components().count() != 1 {
             return Err(tr("Sauvegarde inconnue.").into());

@@ -137,7 +137,7 @@ impl App {
                 }
                 None => {
                     if self.selected.len() > 1 {
-                        choices.push((tr("Sélection").into(), self.chosen()));
+                        choices.push((tr("Sélection##photos").into(), self.chosen()));
                     }
                     if self.scope != Scope::All || self.filter != Filter::default() {
                         choices.push((tr("Photos affichées").into(), all(&self.scope, &self.filter)));
@@ -171,7 +171,7 @@ impl App {
             return self.toast(tr("Choisis d'abord des photos."));
         }
         let Some(dir) = dir.or_else(|| rfd::FileDialog::new().set_title(tr("Déplacer les photos vers…")).pick_folder()) else { return };
-        self.sort = Some(SortView { choices: vec![(tr("Sélection").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: Some(dir), names: None, later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
+        self.sort = Some(SortView { choices: vec![(tr("Sélection##photos").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: Some(dir), names: None, later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
     }
 
     /// Renommer la sélection, avec la même simulation et le même journal.
@@ -181,7 +181,7 @@ impl App {
             return self.toast(tr("Choisis d'abord des photos."));
         }
         let names = crate::lots::Names::new(&self.settings);
-        self.sort = Some(SortView { choices: vec![(tr("Sélection").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: None, names: Some(names), later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
+        self.sort = Some(SortView { choices: vec![(tr("Sélection##photos").into(), ids)], choice: 0, set: RuleSet::default(), old: None, dirty: false, folder: None, names: Some(names), later: Later::default(), tab: Tab::Go, rows: Default::default(), open: None });
     }
 
     /// Un premier jeu : tout ranger par année et par mois, là où sont déjà les photos.
@@ -414,7 +414,7 @@ impl App {
         if ui.button(tr("Exporter ces règles…")).clicked()
             && let Some(p) = rfd::FileDialog::new().set_title(tr("Exporter ces règles…")).set_file_name(format!("{}.toml", v.set.name.replace('/', "-"))).save_file()
         {
-            match shelfcraft_engine::write_rules(&v.set).and_then(|t| settings::write_atomic(&p, t.as_bytes()).map_err(|e| e.to_string())) {
+            match shelfcraft_engine::write_rules(&v.set).and_then(|t| settings::write_atomic(&p, t.as_bytes()).map_err(|e| io_text(&e))) {
                 Ok(()) => self.toast(tr("Règles exportées.")),
                 Err(e) => self.error(tr("Exporter ces règles…"), e),
             }
@@ -434,7 +434,7 @@ impl App {
     }
 
     pub fn import_set(&mut self, v: &mut SortView, p: &Path) {
-        match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| shelfcraft_engine::parse_rules(&t)) {
+        match std::fs::read_to_string(p).map_err(|e| io_text(&e)).and_then(|t| shelfcraft_engine::parse_rules(&t)) {
             Ok(mut s) => {
                 self.keep_set(v);
                 s.name = new_name(&self.engine.rule_sets(), if s.name.trim().is_empty() { tr("Nouveau jeu") } else { s.name.trim() });

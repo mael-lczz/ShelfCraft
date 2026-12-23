@@ -79,14 +79,14 @@ impl App {
 
     pub fn export_collections(&mut self) {
         let Some(p) = rfd::FileDialog::new().set_title(tr("Exporter les collections")).set_file_name("Collections ShelfCraft.json").save_file() else { return };
-        match self.engine.export_collections().and_then(|j| settings::write_atomic(&p, j.as_bytes()).map_err(|e| e.to_string())) {
+        match self.engine.export_collections().and_then(|j| settings::write_atomic(&p, j.as_bytes()).map_err(|e| io_text(&e))) {
             Ok(()) => self.toast(tr("Collections exportées.")),
             Err(e) => self.error(tr("Exporter les collections"), e),
         }
     }
     pub fn import_collections(&mut self) {
         let Some(p) = rfd::FileDialog::new().set_title(tr("Importer des collections")).add_filter("JSON", &["json"]).pick_file() else { return };
-        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|j| self.engine.import_collections(&j)) {
+        match std::fs::read_to_string(&p).map_err(|e| io_text(&e)).and_then(|j| self.engine.import_collections(&j)) {
             Ok((n, 0)) => self.toast(tn!(n, "{n} collection importée.", "{n} collections importées.")),
             Ok((n, lost)) => self.error(tr("Importer des collections"), format!("{}\n{}", tn!(n, "{n} collection importée.", "{n} collections importées."), tn!(lost, "{n} photo n'est pas dans la bibliothèque : elle a été laissée de côté.", "{n} photos ne sont pas dans la bibliothèque : elles ont été laissées de côté."))),
             Err(e) => self.error(tr("Importer des collections"), e),

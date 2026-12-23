@@ -279,7 +279,7 @@ impl App {
             self.volume(ui, v);
         }
         ui.add_space(8.0);
-        if ui.add(egui::Button::new(RichText::new(tr("Ajouter un dossier…")).size(12.5)).min_size(vec2(ui.available_width(), 24.0))).clicked() {
+        if ui.add_sized(vec2(ui.available_width(), 24.0), egui::Button::new(RichText::new(tr("Ajouter un dossier…")).size(12.5))).clicked() {
             self.add_folder();
         }
     }

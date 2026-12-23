@@ -1,12 +1,12 @@
 //! Décodage, réduction et vignettes.
 
 use crate::color::{self, Source};
-use crate::probe::{Probe, io_text};
+use crate::probe::Probe;
 use crate::read::{FileAt, Part, ReadAt};
 use crate::{exif, jpeg};
 use fast_image_resize as fir;
 use image::{DynamicImage, ImageDecoder};
-use shelfcraft_core::{Kind, Orientation, Pixels, Platform, tr};
+use shelfcraft_core::{Kind, Orientation, Pixels, Platform, io_text, tr};
 use std::path::Path;
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 

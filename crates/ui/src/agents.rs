@@ -115,7 +115,7 @@ impl App {
         faint(ui, tr("ShelfCraft n'envoie rien sur le réseau. Un agent connecté peut transmettre à son service d'IA les aperçus et les métadonnées qu'il demande."));
     }
 
-    fn connect_agents(&mut self, list: &[Row]) {
+    pub fn connect_agents(&mut self, list: &[Row]) {
         let (mut done, mut failed) = (Vec::new(), Vec::new());
         for r in list.iter().filter(|r| r.on != r.was) {
             let res = if r.on { connect::exe().and_then(|exe| r.agent.connect(&exe)) } else { r.agent.disconnect() };

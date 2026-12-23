@@ -459,14 +459,14 @@ impl App {
         // Le dossier de sortie est celui de ce Mac.
         let mut f = Frame { name: name.into(), ..self.settings.frame.clone() };
         f.output.folder = None;
-        match shelfcraft_engine::write_frame(&f).and_then(|t| settings::write_atomic(to, t.as_bytes()).map_err(|e| e.to_string())) {
+        match shelfcraft_engine::write_frame(&f).and_then(|t| settings::write_atomic(to, t.as_bytes()).map_err(|e| io_text(&e))) {
             Ok(()) => self.toast(tr("Préréglage exporté.")),
             Err(e) => self.error(tr("Exporter ce préréglage…"), e),
         }
     }
 
     pub fn import_frame(&mut self, p: &Path) {
-        let r = std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| shelfcraft_engine::parse_frame(&t)).and_then(|mut f| {
+        let r = std::fs::read_to_string(p).map_err(|e| io_text(&e)).and_then(|t| shelfcraft_engine::parse_frame(&t)).and_then(|mut f| {
             f.name = self.free_preset(if f.name.trim().is_empty() { tr("Cadre") } else { f.name.trim() });
             self.engine.save_frame_preset(None, f.clone()).map(|_| f)
         });

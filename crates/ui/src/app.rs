@@ -212,6 +212,7 @@ pub fn start(cc: &eframe::CreationContext<'_>, s: Start) -> Box<dyn eframe::App>
     let platform = s.platform.clone();
     match App::new(&cc.egui_ctx, cc.wgpu_render_state.clone(), s) {
         Ok(mut a) => {
+            a.first_open();
             a.start_agents();
             Box::new(a)
         }
@@ -620,6 +621,12 @@ impl App {
             }
             Cmd::Settings => self.open_settings(Page::General),
             Cmd::Shortcuts => self.open_settings(Page::Keys),
+            Cmd::Cheat => {
+                self.set_full(ctx, false);
+                self.dialogs.push(Dialog::Cheat(false));
+            }
+            Cmd::Welcome => self.open_welcome(),
+            Cmd::Guide => ctx.open_url(egui::OpenUrl::new_tab(tr("https://github.com/mael-lczz/ShelfCraft/blob/main/README.fr.md"))),
             Cmd::Agents => self.open_settings(Page::Agents),
             Cmd::About => self.dialogs.push(Dialog::About),
             Cmd::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
