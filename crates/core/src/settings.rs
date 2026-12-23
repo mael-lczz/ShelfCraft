@@ -73,6 +73,10 @@ pub struct Settings {
     pub pairs: bool,
     /// L'accueil a été vu, ou passé.
     pub welcomed: bool,
+    /// Chercher une nouvelle version chaque jour ; dernière réponse reçue, et version à ne plus proposer.
+    pub updates: bool,
+    pub updates_at: i64,
+    pub updates_skip: String,
     /// La connexion des agents IA a été proposée.
     pub agents_asked: bool,
     /// Ce que les agents peuvent faire.
@@ -118,6 +122,9 @@ impl Default for Settings {
             filter_bar: true,
             pairs: true,
             welcomed: false,
+            updates: true,
+            updates_at: 0,
+            updates_skip: String::new(),
             agents_asked: false,
             agent_access: Access::Full,
             offer: Offer::default(),

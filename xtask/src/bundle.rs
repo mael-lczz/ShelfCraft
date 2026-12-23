@@ -1,4 +1,4 @@
-//! Assemblage de `dist/ShelfCraft.app`.
+//! Assemblage de `dist/ShelfCraft.app`, ou dans le dossier donné par `SHELFCRAFT_DIST`.
 
 use crate::{Result, run_command, workspace_root};
 use serde_json::Value;
@@ -27,7 +27,8 @@ pub fn run() -> Result {
         target,
     ]))?;
 
-    let app = root.join("dist/ShelfCraft.app");
+    let dist = std::env::var_os("SHELFCRAFT_DIST").filter(|d| !d.is_empty());
+    let app = dist.map_or_else(|| root.join("dist"), PathBuf::from).join("ShelfCraft.app");
     if app.exists() {
         fs::remove_dir_all(&app)?;
     }

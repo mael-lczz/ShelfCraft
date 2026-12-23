@@ -1,12 +1,12 @@
 # ShelfCraft
 
-**Trier ses photos très vite, là où elles sont, hors ligne et sans compte.**
+**Trier ses photos très vite, là où elles sont, sans compte et sans rien envoyer sur Internet.**
 
 ShelfCraft est une application native de bibliothèque photo, écrite surtout en Rust (egui), pour macOS sur puce Apple. Elle indexe les photos dans leurs dossiers, ne les enferme jamais dans une bibliothèque à elle, et permet de les trier, les noter et les étiqueter au clavier. Notes, couleurs et mots-clés sont écrits dans des fichiers XMP à côté des photos, pour que les autres apps les relisent.
 
 *[Read in English](README.md)*
 
-Version 0.9.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 1.0.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
@@ -53,8 +53,11 @@ Les tests automatiques comparent l'empreinte des photos avant et après, et coup
 
 ### Raccourcis principaux
 
+Au premier lancement, un court accueil propose la langue, le thème, un premier dossier et ces raccourcis. Il se retrouve dans le menu « Aide ».
+
 | Touche | Action |
 |---|---|
+| `⌘/` | aide-mémoire de tous les raccourcis |
 | `P` `X` `U` | retenir, rejeter, retirer le drapeau |
 | `1` à `5`, `0` | étoiles, aucune étoile |
 | `6` `7` `8` `9` | rouge, jaune, vert, bleu |
@@ -215,9 +218,19 @@ Les notes vont dans un fichier `.xmp` du même nom que la photo, avec les champs
 
 Il faut un Mac à puce Apple (M1 ou plus récent) et macOS 11 ou plus récent.
 
-1. Téléchargez `ShelfCraft-<version>.zip` depuis la **[dernière version](https://github.com/mael-lczz/ShelfCraft/releases/latest)** et ouvrez-le.
-2. Glissez **ShelfCraft** dans **Applications**, puis double-cliquez dessus.
-3. L'app n'est pas notariée par Apple. Si macOS la bloque, autorisez-la dans « Réglages Système › Confidentialité et sécurité » (« Ouvrir quand même »).
+1. Téléchargez `ShelfCraft-<version>.dmg` depuis la **[dernière version](https://github.com/mael-lczz/ShelfCraft/releases/latest)** et ouvrez-le.
+2. Glissez **ShelfCraft** sur le dossier **Applications**, à côté.
+3. Ouvrez **ShelfCraft** depuis Applications.
+
+L'app n'est pas notariée par Apple. La première fois, macOS refuse donc de l'ouvrir. Pour l'autoriser :
+
+1. Fermez le message de macOS.
+2. Ouvrez « Réglages Système › Confidentialité et sécurité » et descendez jusqu'à « Sécurité ».
+3. À côté de « ShelfCraft a été bloquée », cliquez sur « Ouvrir quand même », puis confirmez.
+
+Cela ne se fait qu'une fois par version. Le `.zip` contient la même app, sans l'image disque.
+
+**Mettre à jour.** Une fois par jour, ShelfCraft demande à GitHub s'il existe une nouvelle version et l'annonce en bas de la fenêtre. Rien ne se télécharge ni ne s'installe tout seul : quittez ShelfCraft, puis remplacez l'app dans Applications. Le catalogue et les réglages sont gardés. Pour couper cette vérification : « Préférences › Général ».
 
 Au premier accès à certains dossiers ou à un disque externe, macOS demande une autorisation : acceptez-la.
 
@@ -252,7 +265,7 @@ Les commandes se tapent une par une dans l'app Terminal.
 
 6. Ouvrez le dossier `dist`, glissez **ShelfCraft** dans **Applications**, puis double-cliquez dessus.
 
-Pour la lancer sans la fabriquer : `cargo run --release`. `packaging/macos/release.sh` fabrique le zip publié dans les versions.
+Pour la lancer sans la fabriquer : `cargo run --release`. `packaging/macos/release.sh` fabrique le `.dmg` et le `.zip` publiés dans les versions ; `SHELFCRAFT_DIST=<dossier>` les écrit ailleurs que dans `dist`.
 
 ## Brancher Claude (MCP)
 
@@ -419,7 +432,7 @@ Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeto
 
 ## Confidentialité
 
-ShelfCraft ne contacte jamais Internet. Un agent connecté, lui, peut transmettre à son service d'IA les aperçus et les métadonnées qu'il demande, position GPS comprise.
+Vos photos et leurs métadonnées ne quittent jamais votre ordinateur. Le seul accès à Internet est la recherche d'une nouvelle version sur GitHub, une fois par jour : elle n'envoie rien sur vous ni sur vos photos (GitHub voit votre adresse IP, comme tout site web) et se coupe dans « Préférences › Général ». Un agent connecté, lui, peut transmettre à son service d'IA les aperçus et les métadonnées qu'il demande, position GPS comprise.
 
 ## Tester et mesurer
 

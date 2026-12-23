@@ -1,12 +1,12 @@
 # ShelfCraft
 
-**Sort your photos fast, where they are, offline and without an account.**
+**Sort your photos fast, where they are, without an account and without sending anything online.**
 
 ShelfCraft is a native photo library app written mostly in Rust (egui), for macOS on Apple Silicon. It indexes photos in their own folders, never locks them into a library of its own, and lets you cull, rate and tag them from the keyboard. Ratings, labels and keywords go to XMP files next to the photos, so that other apps can read them.
 
 *[Lire en français](README.fr.md)*
 
-Version 0.9.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 1.0.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
@@ -55,8 +55,11 @@ The app starts in French. To switch: « Préférences… » (`⌘,`) › « Gén
 
 ### Main shortcuts
 
+On first launch, a short welcome offers the language, the theme, a first folder and these shortcuts. You can find it again in the “Help” menu.
+
 | Key | Action |
 |---|---|
+| `⌘/` | cheat sheet of all shortcuts |
 | `P` `X` `U` | pick, reject, remove flag |
 | `1` to `5`, `0` | stars, no stars |
 | `6` `7` `8` `9` | red, yellow, green, blue |
@@ -217,9 +220,19 @@ Good to know:
 
 You need a Mac with Apple Silicon (M1 or later) and macOS 11 or later.
 
-1. Download `ShelfCraft-<version>.zip` from the **[latest release](https://github.com/mael-lczz/ShelfCraft/releases/latest)** and open it.
-2. Drag **ShelfCraft** to **Applications**, then double-click it.
-3. The app is not notarized by Apple. If macOS blocks it, allow it in “System Settings › Privacy & Security” (“Open Anyway”).
+1. Download `ShelfCraft-<version>.dmg` from the **[latest release](https://github.com/mael-lczz/ShelfCraft/releases/latest)** and open it.
+2. Drag **ShelfCraft** onto the **Applications** folder next to it.
+3. Open **ShelfCraft** from Applications.
+
+The app is not notarized by Apple, so macOS refuses to open it the first time. To allow it:
+
+1. Close the macOS message.
+2. Open “System Settings › Privacy & Security” and scroll down to “Security”.
+3. Next to “ShelfCraft was blocked”, click “Open Anyway”, then confirm.
+
+This is needed once per version. The `.zip` holds the same app, without the disk image.
+
+**Updating.** Once a day, ShelfCraft asks GitHub whether a new version exists and announces it at the bottom of the window. Nothing downloads or installs by itself: quit ShelfCraft, then replace the app in Applications. The catalog and settings are kept. To turn this check off: “Preferences › General”.
 
 The first time it reads certain folders or an external disk, macOS asks for permission: accept it.
 
@@ -254,7 +267,7 @@ Type the commands one by one in the Terminal app.
 
 6. Open the `dist` folder, drag **ShelfCraft** to **Applications**, then double-click it.
 
-To run it without building the bundle: `cargo run --release`. `packaging/macos/release.sh` makes the zip published in releases.
+To run it without building the bundle: `cargo run --release`. `packaging/macos/release.sh` makes the `.dmg` and `.zip` published in releases; `SHELFCRAFT_DIST=<folder>` writes them somewhere other than `dist`.
 
 ## Connect Claude (MCP)
 
@@ -421,7 +434,7 @@ The channel between the agent and the app is local (`127.0.0.1`) and protected b
 
 ## Privacy
 
-ShelfCraft never contacts the Internet. A connected agent, however, may pass the previews and metadata it requests on to its AI service, GPS position included.
+Your photos and their metadata never leave your computer. The only Internet access is a check for a new version on GitHub, once a day: it sends nothing about you or your photos (GitHub sees your IP address, like any website) and can be turned off in “Preferences › General”. A connected agent, however, may pass the previews and metadata it requests on to its AI service, GPS position included.
 
 ## Test and measure
 

@@ -421,6 +421,38 @@ fn aide_memoire() {
     crate::commands::set_custom(&Default::default());
 }
 
+/// Une nouvelle version s'annonce sans interrompre ; ignorée, elle ne revient pas d'elle-même.
+#[test]
+fn mises_a_jour() {
+    use crate::update::Version;
+    let mut h = harness("maj", 2);
+    let (new, now) = (Version::read("99.0.0").unwrap(), Version::here());
+    h.state_mut().told_version(Err("hors ligne".into()));
+    h.state_mut().told_version(Ok(now));
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty() && h.state().toast.is_none() && h.state().updates.found.is_none());
+    h.state_mut().told_version(Ok(new));
+    h.run_steps(3);
+    assert!(h.state().dialogs.is_empty(), "rien ne s'ouvre pendant le tri");
+    key(&mut h, Key::P);
+    assert_eq!(marks(&h, active(&h)).flag, Flag::Pick);
+    h.get_by_label("ShelfCraft 99.0.0 est disponible").click();
+    h.run_steps(3);
+    shot(&mut h, "v10-maj");
+    h.get_by_label("Ignorer cette version").click();
+    h.run_steps(3);
+    h.state_mut().told_version(Ok(new));
+    assert!(h.state().updates.found.is_none() && h.state().dialogs.is_empty());
+    assert!(Settings::load().updates_at > 0);
+    // Coupée : aucune demande au lancement.
+    h.state_mut().settings.updates = false;
+    h.state_mut().settings.welcomed = true;
+    h.state_mut().settings.updates_at = 0;
+    h.state_mut().updates.armed = true;
+    h.run_steps(3);
+    assert!(!h.state().updates.armed && !h.state().updates.busy());
+}
+
 /// Les écrans de la V0.9, dans chaque langue et chaque thème.
 #[test]
 fn captures_accueil() {

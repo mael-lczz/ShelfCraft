@@ -86,6 +86,7 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 ## Import
 
 - **Copie** : fichier temporaire à côté de la destination, relu sans passer par la mémoire cache et comparé à l'original, puis renommé. Le nom est réservé d'abord : deux programmes ne peuvent pas écrire le même.
+- **Ordre d'écriture** : la photo et ses mots-clés d'abord, le journal d'import ensuite. Une photo au journal est tenue pour finie.
 - **Coupure** : un petit fichier où l'on n'ajoute qu'à la fin dit quels noms étaient en train d'être donnés. Un groupe à moitié nommé est fini, une copie inachevée est retirée.
 - **Déjà importée** : reconnue par son empreinte, gardée même si la photo est ensuite retirée de la bibliothèque.
 - **Rien n'est supprimé sur la carte**, et l'app ne le propose pas.
@@ -141,6 +142,18 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Logos** : aucun n'est fourni, ce sont des marques. Un SVG importé ne peut lire aucun autre fichier.
 - **Agents IA** : ils voient un cadre librement ; écrire des images demande un clic, comme pour un import.
 
+## Première ouverture et stabilité
+
+- **Accueil** : jamais montré à qui se sert déjà de l'app (un dossier suivi, ou la question sur les agents déjà posée). Les agents ne sont pas cochés d'avance.
+- **Aide-mémoire** : construit à partir des raccourcis en vigueur, il ne peut pas se périmer.
+- **Formats stables** depuis la 1.0 : catalogue, réglages, règles, cadres. `crates/engine/tests/anciens` contient les fichiers écrits par le vrai code de chaque version, de la 0.1 à la 0.8. Un nouveau format demande une migration et un dossier de plus ; les anciens ne se modifient pas.
+
+## Mises à jour
+
+- **Prévenir, sans installer** : l'app lit le numéro de la dernière version publiée et ouvre sa page. VoiceCraft installe tout seul avec Sparkle, mais il faut alors une clé de signature, à garder à vie. Sans notarisation d'Apple, macOS redemanderait de toute façon une autorisation à chaque version.
+- **`curl`** du système plutôt qu'une bibliothèque réseau : une seule requête, en HTTPS seulement, limitée en durée et en taille. L'adresse ouverte est construite ici à partir du numéro de version ; celle que donne la réponse est ignorée.
+- **Hors ligne** : l'échec d'une vérification automatique ne s'affiche pas.
+
 ## Agents IA
 
 - **Identité** : le nom vient de l'agent (`clientInfo`), donc il n'est qu'indicatif. La confiance porte sur la connexion, un numéro tiré au hasard à chaque lancement du serveur, pas sur ce nom.
@@ -184,6 +197,8 @@ V0.6, 22 décembre 2026, face à la V0.5 dans les mêmes conditions : aucun éca
 V0.7, 23 décembre 2026, face à la V0.6 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,17 à 1,18 s puis 1,12 à 1,18 s ; mémoire : 219 à 223 Mo puis 213 à 215 Mo ; défilement de 100 000 photos : 2,4 à 2,6 ms puis 2,3 à 2,5 ms en médiane). Le défilement était à 1,2 ms la veille : c'est la machine qui était plus lente ce jour-là, pour les deux versions.
 
 V0.8, 23 décembre 2026, sur 1 000 RW2, face à la V0.7 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,08 à 1,10 s puis 1,08 s ; mémoire : 218 à 224 Mo puis 215 à 216 Mo). Sur 100 000 vraies photos, le tableau avant / après est dans le CHANGELOG.
+
+V0.9 et V1.0, 23 décembre 2026, face à la V0.8 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,01 à 1,02 s puis 1,01 à 1,03 s ; mémoire : 208 à 215 Mo puis 210 à 215 Mo). Avec 100 000 photos fictives : défilement 0,26 ms en médiane pour les deux, 1,2 ms au pire. Les 100 000 vraies photos n'ont pas été remesurées.
 
 - **Grosse bibliothèque** (plus de 8 000 photos) : un fil calcule les listes et les compteurs, l'ancienne liste reste affichée 10 à 30 ms de plus. En dessous, tout est calculé sur-le-champ.
 - **Par paquets** : ce qui parcourt ou modifie toutes les photos rend la bibliothèque tous les quelques milliers. Un verrou tenu longtemps bloque l'écran autant qu'un calcul.

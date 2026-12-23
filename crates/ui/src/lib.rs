@@ -26,6 +26,7 @@ mod settings;
 mod sort;
 mod textures;
 mod theme;
+mod update;
 mod views;
 mod welcome;
 mod widgets;

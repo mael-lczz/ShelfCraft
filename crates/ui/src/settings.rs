@@ -135,6 +135,12 @@ impl App {
             self.stale = true;
             self.keep_settings();
         }
+        divider(ui);
+        section(ui, tr("Mises à jour"));
+        self.updates_box(ui);
+        if ui.button(tr("Vérifier maintenant")).clicked() {
+            self.check_updates(&ui.ctx().clone());
+        }
     }
 
     /// Champs du panneau des métadonnées et des deux jeux posés sur la photo.

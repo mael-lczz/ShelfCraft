@@ -18,6 +18,8 @@ pub enum Dialog {
     Welcome(crate::welcome::Welcome),
     /// Aide-mémoire des raccourcis ; `true` dès sa deuxième image.
     Cheat(bool),
+    /// Une version plus récente existe.
+    Update(crate::update::Version),
     RemoveSource(i64, String),
     Forget(Vec<PhotoId>),
     /// Un disque vient d'être branché ; que faire la prochaine fois.
@@ -92,7 +94,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.label(tr("Une bibliothèque de photos rapide et légère. Rien ne change dans tes fichiers sans que tu le demandes, et tout s'annule."));
                     ui.add_space(4.0);
-                    faint(ui, tr("Ne contacte jamais Internet."));
+                    faint(ui, tr("Tes photos ne quittent jamais ton ordinateur. Seul accès à Internet : la recherche de mises à jour, qui se coupe dans les préférences."));
                     buttons(ui, &mut |ui| close |= primary(ui, tr("Fermer")) || enter);
                 }
                 Dialog::Settings(page) => {
@@ -124,6 +126,7 @@ impl App {
                     }
                 }
                 Dialog::Cheat(seen) => close |= self.cheat_body(ui, std::mem::replace(seen, true)) || enter,
+                Dialog::Update(v) => close |= self.update_body(ui, *v, enter),
                 Dialog::RemoveSource(id, name) => {
                     ui.heading(tf!("Retirer « {dossier} » ?", dossier = name));
                     ui.label(tr("Le dossier et ses photos restent sur ton disque. Les notes sont gardées si tu l'ajoutes à nouveau, et ⌘Z annule."));

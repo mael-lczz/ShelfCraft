@@ -496,8 +496,12 @@ impl Job<'_> {
         lib.rev += 1;
         drop(lib);
         if any {
-            i.save(vec![Write::Import(rec), Write::Imported(found.iter().map(|(p, h)| (self.id, Some(*p), *h)).collect())]);
+            // Les photos et leurs mots-clés d'abord : une photo au journal est tenue pour finie, et une
+            // coupure entre les deux lui ferait perdre ses mots-clés.
             i.save_photos(&found.iter().map(|f| f.0).collect::<Vec<_>>());
+            i.save_now(Vec::new());
+            i.step();
+            i.save(vec![Write::Import(rec), Write::Imported(found.iter().map(|(p, h)| (self.id, Some(*p), *h)).collect())]);
             i.mark_dirty(&late);
             let id = self.id;
             i.state(|s| s.id = id);

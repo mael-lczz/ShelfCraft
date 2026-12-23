@@ -82,6 +82,7 @@ pub enum Cmd {
     Welcome,
     /// Le README, dans le navigateur.
     Guide,
+    Updates,
     Agents,
     About,
 }
@@ -274,7 +275,7 @@ pub fn bindable() -> Vec<Cmd> {
     v.extend(crate::docks::Pane::PANELS.map(Pane));
     v.extend((0..BUILTIN.len()).map(Space));
     v.extend([SaveSpace, ResetSpace, NewCollection, NewSmart, NewSet, ExportCollections, ImportCollections, Stack, Unstack, StackToggle, StackCover, StacksOpen, StacksClose, Pairs]);
-    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, RenameFiles, RotateFiles, EmbedNotes, Duplicates, Frames, ExportFrames, Rescan, Catalog, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Cheat, Welcome, Guide, Agents, About, Quit]);
+    v.extend([Undo, Redo, SelectAll, Deselect, AddFolder, Import, Imports, SortFiles, MoveTo, Operations, RenameFiles, RotateFiles, EmbedNotes, Duplicates, Frames, ExportFrames, Rescan, Catalog, SaveMetadata, Reveal, ForgetMissing, Settings, Shortcuts, Cheat, Welcome, Guide, Updates, Agents, About, Quit]);
     v.extend(SortKey::ALL.map(Sort));
     v.push(SortReverse);
     v
@@ -356,6 +357,7 @@ pub fn label(cmd: &Cmd) -> String {
         Cmd::Cheat => tr("Aide-mémoire des raccourcis"),
         Cmd::Welcome => tr("Revoir l'accueil…"),
         Cmd::Guide => tr("Guide sur Internet"),
+        Cmd::Updates => tr("Rechercher une mise à jour…"),
         Cmd::Agents => tr("Agents IA…"),
         Cmd::About => tr("À propos de ShelfCraft"),
     }
@@ -466,7 +468,7 @@ pub fn menus(st: &MenuState) -> Vec<(Top, &'static str, Vec<Entry>)> {
             ],
         ),
         (Top::Window, tr("Fenêtre"), vec![]),
-        (Top::Help, tr("Aide"), vec![i(Cmd::Cheat), i(Cmd::Shortcuts), Sep, i(Cmd::Guide), i(Cmd::Welcome), i(Cmd::Agents)]),
+        (Top::Help, tr("Aide"), vec![i(Cmd::Cheat), i(Cmd::Shortcuts), Sep, i(Cmd::Guide), i(Cmd::Welcome), i(Cmd::Agents), Sep, i(Cmd::Updates)]),
     ]
 }
 

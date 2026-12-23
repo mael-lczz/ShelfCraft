@@ -158,6 +158,7 @@ pub struct App {
     pub keys_query: String,
     pub agents: crate::agents::Agents,
     pub activity: crate::activity::Activity,
+    pub updates: crate::update::Updates,
     /// « Faire confiance » est coché dans la demande affichée.
     pub trust: bool,
     /// Fermer les préférences et montrer le panneau d'activité.
@@ -214,6 +215,7 @@ pub fn start(cc: &eframe::CreationContext<'_>, s: Start) -> Box<dyn eframe::App>
         Ok(mut a) => {
             a.first_open();
             a.start_agents();
+            a.updates.armed = true;
             Box::new(a)
         }
         Err(e) => Box::new(Blocked(e, crate::care::Rescue::new(platform))),
@@ -293,6 +295,7 @@ impl App {
             keys_query: String::new(),
             agents: Default::default(),
             activity: Default::default(),
+            updates: Default::default(),
             trust: false,
             show_activity: false,
             next: None,
@@ -626,6 +629,7 @@ impl App {
                 self.dialogs.push(Dialog::Cheat(false));
             }
             Cmd::Welcome => self.open_welcome(),
+            Cmd::Updates => self.check_updates(ctx),
             Cmd::Guide => ctx.open_url(egui::OpenUrl::new_tab(tr("https://github.com/mael-lczz/ShelfCraft/blob/main/README.fr.md"))),
             Cmd::Agents => self.open_settings(Page::Agents),
             Cmd::About => self.dialogs.push(Dialog::About),
@@ -1118,6 +1122,7 @@ impl eframe::App for App {
         self.watch_frames();
         self.watch_twins();
         self.watch_care();
+        self.watch_updates(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
         self.add_folders(&dropped);
         if self.tab.pressed.swap(false, Relaxed) && !self.full {

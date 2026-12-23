@@ -146,6 +146,8 @@ impl App {
                 self.lang_row(ui);
                 section(ui, tr("Thème"));
                 self.theme_row(ui);
+                section(ui, tr("Mises à jour"));
+                self.updates_box(ui);
             }
             Step::Folder => self.welcome_folder(ui),
             Step::Keys => drop(ui.scope(|ui| {
@@ -160,7 +162,7 @@ impl App {
                 }
             }
         }
-        ui.add_space((186.0 - (ui.cursor().min.y - top)).max(0.0));
+        ui.add_space((206.0 - (ui.cursor().min.y - top)).max(0.0));
         let last = w.at + 1 == w.steps.len();
         let mut close = false;
         ui.horizontal(|ui| {

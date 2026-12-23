@@ -190,6 +190,7 @@ impl App {
                     }
                     self.progress(ui);
                     self.agent_news(ui);
+                    self.update_news(ui);
                 });
             });
         });

@@ -1,5 +1,14 @@
 # Versions
 
+## 1.0.0, décembre 2026
+
+Première version stable.
+
+- Image disque `.dmg` : l'app se glisse sur Applications. Le `.zip` reste disponible.
+- Recherche d'une nouvelle version sur GitHub, une fois par jour, annoncée en bas de la fenêtre. Rien n'est envoyé ni installé tout seul, et cela se coupe dans « Préférences › Général ».
+- README en français et en anglais : installation et première ouverture pas à pas.
+- Corrigé : si l'app était coupée à un instant précis à la fin d'un import, une photo copiée pouvait ne pas recevoir ses mots-clés à la reprise.
+
 ## 0.9.0, décembre 2026
 
 Un premier lancement guidé, et les finitions avant la 1.0.

@@ -112,7 +112,7 @@ impl App {
             Err(e) => drop(ui.label(RichText::new(e).color(theme::warn()))),
         }
         faint(ui, if self.agents.listener.is_some() { tr("Canal local ouvert : les agents connectés peuvent agir dans l'app.") } else { tr("Canal local fermé.") });
-        faint(ui, tr("ShelfCraft n'envoie rien sur le réseau. Un agent connecté peut transmettre à son service d'IA les aperçus et les métadonnées qu'il demande."));
+        faint(ui, tr("ShelfCraft n'envoie jamais tes photos sur le réseau. Un agent connecté peut transmettre à son service d'IA les aperçus et les métadonnées qu'il demande."));
     }
 
     pub fn connect_agents(&mut self, list: &[Row]) {
