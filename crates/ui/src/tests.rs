@@ -67,7 +67,7 @@ fn platform() -> Arc<dyn Platform> {
 }
 #[cfg(not(target_os = "macos"))]
 fn platform() -> Arc<dyn Platform> {
-    Arc::new(Neutral)
+    Arc::new(shelfcraft_core::platform::Neutral)
 }
 
 fn open(dir: PathBuf, folders: Vec<PathBuf>, one: MutexGuard<'static, ()>) -> H {
