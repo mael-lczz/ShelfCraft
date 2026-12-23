@@ -1,5 +1,31 @@
 # Versions
 
+## 0.8.0, décembre 2026
+
+Rapide avec 100 000 photos, et solide quand tout s'arrête.
+
+- Listes, compteurs et mots-clés calculés à côté de l'affichage. Mesuré avec 100 000 vraies photos, sur un MacBook Pro M5 Pro :
+
+| Image la plus longue (cible : 8,3 ms) | 0.7 | 0.8 |
+|---|---|---|
+| Défilement | 8,3 ms | 1,4 ms |
+| Changer un filtre | 32 ms | 1,9 ms |
+| Changer de dossier | 32 ms | 1,3 ms |
+| Changer le tri | 38 ms | 1,5 ms |
+| Noter en avançant | 38 ms | 7,9 ms |
+| Tout sélectionner, puis à chaque image | 48 ms | 0,7 ms |
+| Noter 100 000 photos | 88 ms, puis 48 ms par image | 23 ms, une fois |
+| Pendant l'indexation | 958 images en retard | aucune (sur 9 000 photos) |
+
+- Sauvegarde quotidienne du catalogue, vérification, et retour à une copie (« Fichier › Catalogue et sauvegardes… »). Un catalogue abîmé propose ses sauvegardes au lancement.
+- Import coupé net : les copies faites sont gardées et inscrites, le reste est proposé.
+- Aperçus de 2 048 pixels gardés pour les disques externes et les images lourdes : visibles disque débranché.
+- Vignettes perdues refaites en arrière-plan. Le cache retire d'abord ce qui sert le moins.
+- Vignettes préparées d'avance dans le sens du défilement.
+- Agents IA : état et sauvegarde du catalogue.
+- Le code compile aussi sous Linux et Windows, vérifié à chaque envoi. Aucun paquet n'est fourni pour eux.
+- Corrigé : l'app tuée pendant l'écriture d'un XMP pouvait laisser un petit fichier caché à côté de la photo.
+
 ## 0.7.0, décembre 2026
 
 Des agents IA qui peuvent presque tout faire, et que l'on suit.

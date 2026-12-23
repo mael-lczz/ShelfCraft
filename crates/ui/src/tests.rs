@@ -1981,3 +1981,39 @@ fn volume_of_home() -> String {
     let list = platform().volumes();
     platform::volume_of(&list, &std::env::temp_dir().canonicalize().unwrap()).unwrap().uuid.clone()
 }
+
+/// Le catalogue est abîmé : l'app le dit, n'y touche pas, et propose ses sauvegardes.
+#[test]
+fn catalogue_abime() {
+    let mut h = harness("abime", 2);
+    h.state().engine.back_up();
+    until(&mut h, "sauvegarde", |a| !a.engine.care().busy);
+    let H { h: old, dir, _one: one } = h;
+    drop(old);
+    let file = shelfcraft_catalog::path();
+    std::fs::write(&file, "ceci n'est plus un catalogue. ".repeat(100)).unwrap();
+    let broken = std::fs::read(&file).unwrap();
+    for (tag, theme, lang) in [("", Theme::Dark, "fr"), ("-light-en", Theme::Light, "en")] {
+        i18n::set_ui(Lang::from_code(lang).unwrap());
+        let mut h = Harness::builder().with_size(vec2(1100.0, 700.0)).wgpu().build_eframe(move |cc| {
+            crate::theme::install(&cc.egui_ctx);
+            crate::theme::choose(&cc.egui_ctx, theme);
+            let s = Start { platform: platform(), folders: Vec::new(), native_menu: false, wide: None };
+            let e = App::new(&cc.egui_ctx, cc.wgpu_render_state.clone(), s).err().unwrap();
+            assert!(matches!(e, shelfcraft_engine::OpenError::Broken(_)), "{e}");
+            i18n::set_ui(Lang::from_code(lang).unwrap());
+            crate::app::Blocked(e, Default::default())
+        });
+        h.run_steps(4);
+        if let Ok(d) = std::env::var("SHELFCRAFT_SHOTS") {
+            h.render().unwrap().save(format!("{d}/v8-abime{tag}.png")).unwrap();
+        }
+        h.query_all_by_label_contains(if lang == "fr" { "Restaurer la sauvegarde du" } else { "Restore the backup from" }).next().unwrap().click();
+        h.run_steps(4);
+        h.get_by_label(if lang == "fr" { "Restaurer et rouvrir" } else { "Restore and reopen" });
+    }
+    i18n::set_ui(Lang::FR);
+    assert_eq!(std::fs::read(&file).unwrap(), broken, "rien n'est changé sans demande");
+    drop(one);
+    std::fs::remove_dir_all(dir).unwrap();
+}

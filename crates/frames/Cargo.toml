@@ -19,3 +19,8 @@ ravif.workspace = true
 avif-serialize.workspace = true
 rgb.workspace = true
 imgref.workspace = true
+
+# L'assembleur des processeurs Intel demanderait NASM pour compiler ; celui des puces Apple, rien.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+ravif = { workspace = true, features = ["asm"] }
+

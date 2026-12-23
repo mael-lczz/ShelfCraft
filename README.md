@@ -6,7 +6,7 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.7.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.8.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
@@ -23,8 +23,8 @@ For your photos, the app only writes here:
 
 | What | Where |
 |---|---|
-| Catalog and settings | `~/Library/Application Support/ShelfCraft` |
-| Thumbnails (rebuilt if deleted) | `~/Library/Caches/ShelfCraft` |
+| Catalog, backups and settings | `~/Library/Application Support/ShelfCraft` |
+| Thumbnails and previews (rebuilt if deleted) | `~/Library/Caches/ShelfCraft` |
 | `.xmp` files | next to rated photos |
 | Copies made by an import | in the folder you choose, never replacing a file |
 | Sorted photos | in the folders given by your rules, or chosen by hand |
@@ -183,6 +183,21 @@ Good to know:
 - A RAW is framed from its embedded preview; the app warns you when it is small. Framing the export from Lightroom or LightCraft works better.
 - If that export has lost its information, the app offers to use that of the RAW with the same name.
 - “Save the preset” keeps every setting. Presets are TOML files, in `~/Library/Application Support/ShelfCraft/cadres`.
+
+## Backups and crashes
+
+Once a day, when it opens, ShelfCraft checks its catalog and keeps a copy of it. The last 7 are kept; you can change that number.
+
+“File › Catalog and backups…” lets you check, back up right away, and go back to a copy. The catalog that was replaced stays in the list. If the catalog no longer opens, the app offers its backups at launch.
+
+Good to know:
+
+- **The catalog does not contain your photos**: they stay in your folders. Back them up as usual.
+- If the app or the Mac stops suddenly, the next launch puts everything right: a photo is never half copied, an XMP never half written.
+- An interrupted import keeps what was copied, and the app offers to resume the rest.
+- An interrupted move, renaming or rewrite can be undone from “File › Operations log…”.
+- Thumbnails deleted by macOS are rebuilt in the background, without getting in the way.
+- Photos you have opened large from an external disk stay visible at 2,048 pixels when it is unplugged.
 
 ## With Lightroom, LightCraft and others
 
@@ -379,6 +394,8 @@ In parentheses, a tool's level when it differs from its group's.
 | Tool | Purpose | Example request |
 |---|---|---|
 | `get_preferences` | preferences and agent permissions (read) | “What are you allowed to do?” |
+| `catalog_status` | catalog status and backups (read) | “Is my catalog backed up?” |
+| `back_up_catalog` | check and back up the catalog | “Make a backup before you start.” |
 | `list_activity` | what agents have done (read) | “What did you change today?” |
 | `undo_action` | undo one specific action, even an older one | “Undo only the keywords.” |
 | `stop_action` | stop what is running | “Stop the duplicate search.” |
@@ -425,14 +442,26 @@ The bench reads the folder and writes nothing to it; its catalog is temporary. M
 | Measure | Result | Target |
 |---|---|---|
 | First thumbnail | 0.02 s | < 1 s |
-| 1,000 RAW files indexed with thumbnails | 1.0 s | < 20 s |
-| Loupe, 1,920 px image | 7 ms | < 50 ms |
+| 1,000 RAW files indexed with thumbnails | 1.1 s | < 20 s |
+| Loupe, 1,920 px image | 6 ms | < 50 ms |
 | Loupe, Retina screen, no preloading | 54 ms | < 50 ms |
-| Frame, preview at each adjustment | 17 ms | |
-| Frame exported at 2,048 px | 51 ms per photo | |
-| Peak memory | 211 MB | |
+| Frame, preview at each adjustment | 18 ms | |
+| Frame exported at 2,048 px | 49 ms per photo | |
+| Peak memory | 216 MB | |
 
 In normal use, neighboring photos are prepared in advance.
+
+With 100,000 real photos (RAW, JPEG, HEIC):
+
+| Measure | Result | Target |
+|---|---|---|
+| Opening the app | 0.3 s | < 1 s |
+| Scrolling, computing per frame | 0.5 ms, 1.4 ms at worst | < 8.3 ms (120 Hz) |
+| Filtering, sorting, changing folder | 2 ms at worst | < 8.3 ms |
+| Rating 100,000 photos at once | one 23 ms frame | < 8.3 ms |
+| Memory in the grid, then in loupe | 0.65 GB, then 2.2 GB | |
+
+To repeat these measurements, `cargo xtask library <photos> <folder> 100000` builds the library. On an APFS disk it only takes a few gigabytes.
 
 ## Code
 

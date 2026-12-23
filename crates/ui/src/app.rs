@@ -1171,7 +1171,7 @@ impl App {
 }
 
 /// Le catalogue ne s'ouvre pas : on l'explique, et on n'y touche pas.
-struct Blocked(OpenError, crate::care::Rescue);
+pub(crate) struct Blocked(pub OpenError, pub crate::care::Rescue);
 
 impl eframe::App for Blocked {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

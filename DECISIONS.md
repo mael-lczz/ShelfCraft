@@ -75,14 +75,18 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 ## Catalogue et cache
 
 - **Catalogue** : `~/Library/Application Support/ShelfCraft/catalogue.sqlite`, en mode WAL, avec des migrations numérotées. Un catalogue venu d'une version plus récente est refusé sans être modifié.
-- **Cache** : `~/Library/Caches/ShelfCraft`, 5 Go au plus, réglable. macOS peut le vider : les vignettes se refont. Celles d'un disque débranché reviennent quand il est rebranché.
-- **Vignettes** : JPEG de 512 px, rangés par empreinte : une photo déplacée garde la sienne.
+- **Cache** : `~/Library/Caches/ShelfCraft`, 5 Go au plus, réglable. macOS peut le vider : les vignettes se refont en arrière-plan, sur deux fils au plus et après tout le reste. Celles d'un disque débranché reviennent quand il est rebranché.
+- **Deux tailles**, rangées par empreinte, donc une photo déplacée garde les siennes : une vignette de 512 px pour toutes, un aperçu de 2 048 px seulement pour les photos ouvertes en grand et lentes à lire, ou sur un disque qui peut partir. Un aperçu pour chaque photo prendrait 50 Go à 100 000 photos.
+- **Purge** : les aperçus d'abord, puis les vignettes, les moins utilisées en premier, celles d'un disque débranché en dernier.
+- **Sauvegardes** : `VACUUM INTO`, qui donne un fichier compact et cohérent pendant que l'app écrit. La copie est vérifiée avant de compter, et un catalogue abîmé n'est jamais sauvegardé : il ne chasse pas les bonnes copies.
+- **Restauration** au lancement suivant, avant d'ouvrir le catalogue : le remplacer sous une app ouverte demanderait de tout recharger. L'app se relance et attend que l'ancienne ait fini.
 - **Empreinte** : xxh3 de la taille, du début et de la fin du fichier. Elle sert à reconnaître une photo déplacée.
 - **Disques** : identifiés par leur UUID, jamais par `/Volumes/Nom`.
 
 ## Import
 
 - **Copie** : fichier temporaire à côté de la destination, relu sans passer par la mémoire cache et comparé à l'original, puis renommé. Le nom est réservé d'abord : deux programmes ne peuvent pas écrire le même.
+- **Coupure** : un petit fichier où l'on n'ajoute qu'à la fin dit quels noms étaient en train d'être donnés. Un groupe à moitié nommé est fini, une copie inachevée est retirée.
 - **Déjà importée** : reconnue par son empreinte, gardée même si la photo est ensuite retirée de la bibliothèque.
 - **Rien n'est supprimé sur la carte**, et l'app ne le propose pas.
 - **Noms** : modèles dans `core/src/rename.rs`, qui serviront au renommage par lots. Les noms de variables français et anglais sont compris dans les deux langues.
@@ -179,13 +183,27 @@ V0.6, 22 décembre 2026, face à la V0.5 dans les mêmes conditions : aucun éca
 
 V0.7, 23 décembre 2026, face à la V0.6 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,17 à 1,18 s puis 1,12 à 1,18 s ; mémoire : 219 à 223 Mo puis 213 à 215 Mo ; défilement de 100 000 photos : 2,4 à 2,6 ms puis 2,3 à 2,5 ms en médiane). Le défilement était à 1,2 ms la veille : c'est la machine qui était plus lente ce jour-là, pour les deux versions.
 
+V0.8, 23 décembre 2026, sur 1 000 RW2, face à la V0.7 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,08 à 1,10 s puis 1,08 s ; mémoire : 218 à 224 Mo puis 215 à 216 Mo). Sur 100 000 vraies photos, le tableau avant / après est dans le CHANGELOG.
+
+- **Grosse bibliothèque** (plus de 8 000 photos) : un fil calcule les listes et les compteurs, l'ancienne liste reste affichée 10 à 30 ms de plus. En dessous, tout est calculé sur-le-champ.
+- **Par paquets** : ce qui parcourt ou modifie toutes les photos rend la bibliothèque tous les quelques milliers. Un verrou tenu longtemps bloque l'écran autant qu'un calcul.
+- **Jamais deux fois le même verrou** : le reprendre en le tenant déjà bloque tout si une écriture attend entre les deux.
+- **Mémoire** mesurée sur la vraie app : 0,65 Go dans la grille, 2,2 Go en loupe, stables après 90 lots de 60 photos. Dans le banc d'essai elle monte sans fin, car rien n'y est dessiné.
+
+## Essais de robustesse
+
+- **Coupures** : un processus est arrêté net à chaque étape d'une indexation, d'un import, d'une écriture de XMP, d'un rangement, d'un renommage, d'une réécriture et d'une mise à la Corbeille. On vérifie après chacune : rien d'incomplet, rien en double, aucune note perdue.
+- **Fichiers abîmés** : chaque format coupé à 30 endroits et modifié 60 fois au hasard, 4 000 XMP invalides. Aucune panique, aucune attente sans fin.
+- **Noms** : accents composés et décomposés, émojis, chemins de plus de 700 octets, sur APFS ; accents et émojis aussi sur exFAT.
+- Ces essais simulent un programme tué, pas une coupure de courant : là, on dépend aussi de ce que le disque a vraiment écrit.
+
 ## Limites connues
 
 - Les RAW s'affichent avec leur aperçu intégré. Certains sont petits : 960 × 720 sur des DNG de drone DJI.
 - CR3 : testé seulement avec un fichier fabriqué, faute de vraie photo.
 - DNG ProRAW d'iPhone : aucun fichier d'origine testé.
 - Lightroom Classic n'était pas disponible pour les tests.
-- macOS seulement. Le code commun est séparé de `platform-macos`, mais rien n'a été essayé sous Windows ou Linux.
+- macOS seulement. Le code compile sous Linux et Windows et ses essais communs y passent, mais l'app n'y a jamais été ouverte : ni HEIC, ni Corbeille, ni éjection, ni reconnaissance des disques.
 - L'app n'est pas notariée par Apple.
 - Deux cartes formatées à la même seconde en exFAT ont le même UUID : ShelfCraft les confond.
 - Les vidéos ne sont pas importées.

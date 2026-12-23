@@ -6,7 +6,7 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.7.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.8.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
@@ -23,8 +23,8 @@ Pour vos photos, l'app n'écrit qu'ici :
 
 | Quoi | Où |
 |---|---|
-| Catalogue et réglages | `~/Library/Application Support/ShelfCraft` |
-| Vignettes (elles se refont si on les supprime) | `~/Library/Caches/ShelfCraft` |
+| Catalogue, sauvegardes et réglages | `~/Library/Application Support/ShelfCraft` |
+| Vignettes et aperçus (ils se refont si on les supprime) | `~/Library/Caches/ShelfCraft` |
 | Fichiers `.xmp` | à côté des photos notées |
 | Copies faites par un import | dans le dossier choisi, sans jamais remplacer un fichier |
 | Photos rangées | dans les dossiers donnés par vos règles, ou choisis à la main |
@@ -181,6 +181,21 @@ La photo entourée est celle que l'app propose de garder : le RAW, la plus grand
 - Un RAW est encadré à partir de son aperçu intégré ; l'app prévient s'il est petit. Mieux vaut encadrer l'export de Lightroom ou de LightCraft.
 - Si cet export a perdu ses informations, l'app propose de reprendre celles du RAW de même nom.
 - Le bouton « Enregistrer le préréglage » garde tous les réglages. Les préréglages sont des fichiers TOML, dans `~/Library/Application Support/ShelfCraft/cadres`.
+
+## Sauvegardes et pannes
+
+Une fois par jour, à l'ouverture, ShelfCraft vérifie son catalogue et en garde une copie. Les 7 dernières sont conservées ; ce nombre se règle.
+
+« Fichier › Catalogue et sauvegardes… » permet de vérifier, de sauvegarder tout de suite, et de revenir à une copie. Le catalogue remplacé reste dans la liste. Si le catalogue ne s'ouvre plus, l'app propose ses sauvegardes au lancement.
+
+À savoir :
+
+- **Le catalogue ne contient pas les photos** : elles restent dans vos dossiers. Sauvegardez-les comme d'habitude.
+- Si l'app ou le Mac s'arrête d'un coup, le lancement suivant remet tout d'aplomb : une photo n'est jamais à moitié copiée, un XMP jamais à moitié écrit.
+- Un import coupé net garde ce qui est copié, et l'app propose de reprendre le reste.
+- Un rangement, un renommage ou une réécriture coupés s'annulent depuis « Fichier › Journal des opérations… ».
+- Les vignettes effacées par macOS se refont en arrière-plan, sans gêner le tri.
+- Les photos déjà ouvertes en grand depuis un disque externe restent visibles en 2 048 pixels quand il est débranché.
 
 ## Avec Lightroom, LightCraft et les autres
 
@@ -377,6 +392,8 @@ Entre parenthèses, le niveau d'un outil quand il diffère de celui de son group
 | Outil | Rôle | Exemple de demande |
 |---|---|---|
 | `get_preferences` | préférences et droits des agents (lecture) | « Qu'as-tu le droit de faire ? » |
+| `catalog_status` | état du catalogue et sauvegardes (lecture) | « Mon catalogue est-il sauvegardé ? » |
+| `back_up_catalog` | vérifier et sauvegarder le catalogue | « Sauvegarde avant de commencer. » |
 | `list_activity` | ce que les agents ont fait (lecture) | « Qu'as-tu changé aujourd'hui ? » |
 | `undo_action` | annuler une action précise, même ancienne | « Annule seulement les mots-clés. » |
 | `stop_action` | arrêter ce qui tourne | « Arrête la recherche de doublons. » |
@@ -423,14 +440,26 @@ Le bench lit le dossier sans rien y écrire ; son catalogue est temporaire. Mesu
 | Mesure | Résultat | Cible |
 |---|---|---|
 | Première vignette | 0,02 s | < 1 s |
-| 1 000 RAW indexés avec vignettes | 1,0 s | < 20 s |
-| Loupe, image de 1 920 px | 7 ms | < 50 ms |
+| 1 000 RAW indexés avec vignettes | 1,1 s | < 20 s |
+| Loupe, image de 1 920 px | 6 ms | < 50 ms |
 | Loupe, écran Retina, sans préchargement | 54 ms | < 50 ms |
-| Cadre, aperçu à chaque réglage | 17 ms | |
-| Cadre exporté en 2 048 px | 51 ms par photo | |
-| Mémoire au plus haut | 211 Mo | |
+| Cadre, aperçu à chaque réglage | 18 ms | |
+| Cadre exporté en 2 048 px | 49 ms par photo | |
+| Mémoire au plus haut | 216 Mo | |
 
 En usage normal, les photos voisines sont préparées d'avance.
+
+Avec 100 000 vraies photos (RAW, JPEG, HEIC) :
+
+| Mesure | Résultat | Cible |
+|---|---|---|
+| Ouverture de l'app | 0,3 s | < 1 s |
+| Défilement, calcul par image | 0,5 ms, 1,4 ms au pire | < 8,3 ms (120 Hz) |
+| Filtrer, trier, changer de dossier | 2 ms au pire | < 8,3 ms |
+| Noter 100 000 photos d'un coup | une image de 23 ms | < 8,3 ms |
+| Mémoire dans la grille, puis en loupe | 0,65 Go, puis 2,2 Go | |
+
+Pour refaire ces mesures, `cargo xtask library <photos> <dossier> 100000` fabrique la bibliothèque. Sur un disque APFS, elle ne prend que quelques gigaoctets.
 
 ## Code
 
