@@ -6,7 +6,7 @@ ShelfCraft is a native photo library app written mostly in Rust (egui), for macO
 
 *[Lire en français](README.fr.md)*
 
-Version 0.6.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
+Version 0.7.0. Independent project, following the conventions of the ArtCraft suite, not affiliated with ArtCraft.
 
 ---
 
@@ -243,7 +243,7 @@ To run it without building the bundle: `cargo run --release`. `packaging/macos/r
 
 ## Connect Claude (MCP)
 
-ShelfCraft contains an MCP server: Claude can search your photos, see them in low resolution and rate them in the open app, as you watch.
+ShelfCraft contains an MCP server: Claude can search your photos, see them in low resolution, cull and organize them in the open app, as you watch.
 
 ### The easy way
 
@@ -281,43 +281,126 @@ Then `/mcp` in Claude Code should list `shelfcraft`.
 
 ### What the agent can do
 
-| Tool | Purpose |
-|---|---|
-| `get_library` | disks, folders, cameras, lenses, keywords |
-| `search_photos` | search and filter, with the filter bar's criteria |
-| `get_photos` | all metadata of a photo |
-| `view_photos` | see photos in low resolution |
-| `mark_photos` | rating, flag, color, keywords, rotation |
-| `list_collections` | collections, and the criteria of smart ones |
-| `edit_collection` | create or change an album, a set, a smart collection |
-| `fill_collection` | add photos to an album, or remove them |
-| `delete_collection` | suggest a deletion, which you accept or decline in the app |
-| `stack_photos` | stack, unstack, expand, collapse, choose the cover |
-| `save_metadata` | write pending XMP files |
-| `list_volumes` | cards and disks plugged in |
-| `read_volume` | content of a card or folder, before importing |
-| `import_photos` | offer an import, which you accept or decline in the app |
-| `import_status` | answer, progress and import history |
-| `list_rule_sets` | saved rule sets |
-| `save_rule_set` | create or change a rule set |
-| `simulate_rules` | simulate sorting by rules |
-| `simulate_move` | simulate a sort chosen photo by photo |
-| `read_simulation` | read a simulation, page by page |
-| `apply_simulation` | suggest applying it, which you accept or decline in the app |
-| `list_operations` | answer, progress and operations log |
-| `simulate_rename` | simulate a batch renaming |
-| `rotate_files` | suggest fixing the orientation of photos |
-| `find_duplicates` | search for duplicates and read the groups |
-| `resolve_duplicates` | suggest the Trash, or mark as rejected |
-| `undo_operation` | suggest undoing an operation |
-| `list_frame_presets` | frame templates and presets |
-| `preview_frame` | see a framed photo, without writing anything |
-| `save_frame_preset` | create or replace a frame preset |
-| `make_frames` | suggest a frame export, which you accept or decline in the app |
-| `frames_status` | answer, progress and files created |
-| `undo` | undo the last change, if an agent made it |
+You choose how far agents can go in “Preferences › AI agents (MCP)”:
 
-An agent cannot move, rename, modify or trash a photo without your approval in the app; imports and frames ask for it too. The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except those that need your approval.
+| Level | What it allows |
+|---|---|
+| Read only | search, see, simulate |
+| Non-destructive | also rate, cull and organize into collections; nothing in the photo files |
+| Everything | also import, move, rename, rewrite, frame and move to the Trash |
+
+The ✋ sign marks what waits for your approval in the app, every time. The window shows what will change, and the Enter key is not enough to accept. The “Trust for this session” box skips the next questions, for that agent and until ShelfCraft is closed.
+
+In parentheses, a tool's level when it differs from its group's.
+
+**Search and see** (level: read only)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `get_library` | disks, folders, cameras, lenses, keywords | “What is in my library?” |
+| `get_statistics` | photos by camera, year, month, rating… | “How many photos a year with the Lumix?” |
+| `search_photos` | search and filter, with the filter bar's criteria | “Find November's 4-star photos.” |
+| `get_photos` | all metadata of a photo | “What shutter speed was this one?” |
+| `contact_sheet` | up to 30 thumbnails in one image | “Spot the series in this folder.” |
+| `view_photos` | see photos in low resolution, up to 1,600 pixels | “Which of these three is the sharpest?” |
+| `get_selection` | what you are looking at and have selected | “What do you think of these photos?” |
+
+**Show and cull** (level: non-destructive)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `show_photos` | show photos in the app | “Show me the sharpest ones.” |
+| `mark_photos` | rating, flag, color, keywords, rotation | Give them 4 stars and “Place\|Paris”. |
+| `save_metadata` | write pending XMP files | “Save the metadata.” |
+| `stack_photos` | stack, unstack, expand, collapse, choose the cover | “Stack this burst.” |
+| `set_preferences` | language, theme, sorting, display | “Switch to the light theme.” |
+
+**Collections** (level: non-destructive)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `list_collections` | collections, and the criteria of smart ones (read) | “Which collections do I have?” |
+| `edit_collection` | create or change an album, a set, a smart collection | “Create a collection of 2026's 5-star photos.” |
+| `fill_collection` | add photos to an album, or remove them | Add them to “Portfolio”. |
+| `delete_collection` | delete a collection ✋ | Delete “Tests”. |
+
+**Folders and disks** (level: non-destructive)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `add_folder` | follow a folder ✋ | “Add my Photos folder.” |
+| `remove_folder` | stop following a folder ✋ | Remove “Archives”. |
+| `relocate_folder` | tell where a folder was moved ✋ | “I moved Vosges to the SSD.” |
+| `refresh_folders` | read the folders again | “Refresh the folders.” |
+| `forget_missing` | forget photos whose file is gone ✋ | “Forget the missing photos.” |
+| `list_volumes` | cards and disks plugged in (read) | “Which card is plugged in?” |
+| `eject_volume` | eject a card or disk ✋ (files) | “Eject the card.” |
+
+**Import** (level: everything)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `read_volume` | content of a card or folder (read) | “How many new photos on the card?” |
+| `import_photos` | import ✋ | “Import yesterday's into Photos/2026.” |
+| `import_status` | answer, progress and history (read) | “Is the import done?” |
+
+**File, rename, rewrite** (level: everything)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `list_rule_sets` | saved rule sets (read) | “Show my rules.” |
+| `save_rule_set` | create or change a rule set (non-destructive) | “Write a rule by year and camera.” |
+| `delete_rule_set` | delete a rule set ✋ (non-destructive) | Delete the “Test” rules. |
+| `simulate_rules` | simulate filing by rules (read) | “Where would this import's photos go?” |
+| `simulate_move` | simulate a photo-by-photo move (read) | “Separate portraits and landscapes.” |
+| `simulate_rename` | simulate a renaming (read) | “Rename to {date}_{counter}.” |
+| `read_simulation` | read a simulation, page by page (read) | “Show the conflicts.” |
+| `apply_simulation` | apply a move or a renaming ✋ | “Go ahead, apply it.” |
+| `rotate_files` | fix the orientation in the files ✋ | “Straighten these photos.” |
+| `write_notes_to_files` | write ratings into the photos ✋ | “Write my stars into the JPEGs.” |
+| `find_duplicates` | search for duplicates and read the groups (read) | “Do I have duplicates?” |
+| `resolve_duplicates` | move to the Trash ✋, or mark as rejected (non-destructive) | “Keep the RAW, trash the copies.” |
+| `list_operations` | answer, progress and log (read) | “What was moved yesterday?” |
+| `undo_operation` | undo a file operation ✋ | “Put everything back.” |
+
+**Frames** (level: everything)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `list_frame_presets` | templates and presets (read) | “Which frames do I have?” |
+| `preview_frame` | see a framed photo (read) | “Show it as a polaroid.” |
+| `save_frame_preset` | create or replace a preset (non-destructive) | Save this frame as “Site”. |
+| `delete_frame_preset` | delete a preset ✋ (non-destructive) | Delete the “Test” frame. |
+| `make_frames` | export framed images ✋ | “Frame my 5-star photos for Instagram.” |
+| `frames_status` | answer, progress and files created (read) | “Is the export done?” |
+
+**Follow-up** (level: non-destructive)
+
+| Tool | Purpose | Example request |
+|---|---|---|
+| `get_preferences` | preferences and agent permissions (read) | “What are you allowed to do?” |
+| `list_activity` | what agents have done (read) | “What did you change today?” |
+| `undo_action` | undo one specific action, even an older one | “Undo only the keywords.” |
+| `stop_action` | stop what is running | “Stop the duplicate search.” |
+| `undo` | undo the last change, if an agent made it | “Undo.” |
+**Resources**: the agent can also read `shelfcraft://library`, `statistics`, `collections`, `rules`, `frames` and `activity`.
+
+**Ready-made requests** (MCP prompts): “Sort a card”, “Prepare a selection for a client”, “Frame the 5-star photos”. In Claude Code, type `/mcp__shelfcraft__` to see them.
+
+**Limits**: 500 photos per search page, 30 thumbnails per contact sheet, 12 previews per call (4 above 1,024 pixels).
+
+### Follow and undo
+
+The “Agent activity” panel (“View › Panels” menu) shows every action: the time, the agent, the photos, your answer. Click one to see its photos. The arrow undoes an action, even if others came after it; “Undo all” undoes a whole session. What you have changed since is kept.
+
+Good to know:
+
+- Seeing photos is listed too: those previews go to the agent's AI service.
+- The panel keeps the last 2,000 actions. Once the app has been restarted, only file operations can still be undone.
+- Imported photos and framed images stay: they are new files.
+- Through these tools, an agent can neither change its own permissions nor trust itself.
+
+The channel between the agent and the app is local (`127.0.0.1`) and protected by a token. `ShelfCraft mcp --headless` runs the tools without opening the app, except those that need your approval.
 
 ## Privacy
 

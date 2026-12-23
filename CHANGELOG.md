@@ -1,5 +1,18 @@
 # Versions
 
+## 0.7.0, décembre 2026
+
+Des agents IA qui peuvent presque tout faire, et que l'on suit.
+
+- 18 nouveaux outils, 51 en tout : planche de vignettes, sélection en cours, photos à montrer, dossiers, statistiques, préférences, notes dans les fichiers.
+- Trois niveaux de permission : lecture seule, non destructif, tout.
+- « Faire confiance pour cette session », dans chaque demande d'accord.
+- Panneau « Activité des agents » : chaque action, avec ses photos et la réponse donnée. Annulation action par action, même au milieu des autres, ou d'un bloc.
+- Avancement et arrêt des opérations lancées par un agent, dans ce panneau.
+- Ressources et demandes toutes prêtes (prompts MCP) : trier une carte, préparer une sélection, encadrer les 5 étoiles.
+- Corrigé : annuler un rangement pouvait effacer une note ou une couleur changée depuis.
+- Corrigé : `get_photos` coupait sa réponse à 500 photos sans le dire.
+
 ## 0.6.0, décembre 2026
 
 Travailler en masse, et retirer les doublons. Première version qui peut écrire dans une photo, toujours après une confirmation.

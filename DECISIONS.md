@@ -137,6 +137,16 @@ La relecture dans la fenêtre de LightCraft et dans Lightroom Classic reste à v
 - **Logos** : aucun n'est fourni, ce sont des marques. Un SVG importé ne peut lire aucun autre fichier.
 - **Agents IA** : ils voient un cadre librement ; écrire des images demande un clic, comme pour un import.
 
+## Agents IA
+
+- **Identité** : le nom vient de l'agent (`clientInfo`), donc il n'est qu'indicatif. La confiance porte sur la connexion, un numéro tiré au hasard à chaque lancement du serveur, pas sur ce nom.
+- **Droits vérifiés dans l'app**, pas dans le serveur que lance l'agent. Un outil oublié dans la liste des droits demande le niveau le plus élevé.
+- **Rattachement par fil** : un appel d'outil marque son fil, et tout ce que le moteur fait dessus s'y rattache. Aucune fonction du moteur n'a eu à recevoir l'agent en paramètre.
+- **Annuler au milieu** : l'inverse d'une action devient une étape de plus, que `⌘Z` défait. Un champ changé depuis garde sa nouvelle valeur. Si une étape suivante en dépend (un album rempli depuis), l'annulation est refusée avec la raison.
+- **Lire n'est pas inscrit** au journal, sauf voir des photos : ces images quittent l'ordinateur.
+- **Planche de contact** : trente photos pour le prix d'une image. L'ordre est donné en texte, rien n'est écrit sur les vignettes.
+- **Sélection** : demandée à l'interface au moment voulu, plutôt que publiée à chaque image affichée.
+
 ## Performance
 
 - Rien de ce qui touche au disque ne passe par le fil de l'interface.
@@ -166,6 +176,8 @@ V0.4, 22 décembre 2026, face à la V0.3 dans les mêmes conditions : aucun éca
 V0.5, 22 décembre 2026, face à la V0.4 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 0,97 à 1,04 s puis 0,97 s ; mémoire : 206 à 211 Mo puis 211 à 212 Mo ; défilement de 100 000 photos : 1,2 ms en médiane, 3,5 ms au pire). Cadres, sur des RW2 de 24 Mpx : aperçu en 167 ms, puis 17 ms à chaque réglage ; export en 2 048 px à 51 ms par photo.
 
 V0.6, 22 décembre 2026, face à la V0.5 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,08 à 1,10 s puis 1,01 à 1,04 s ; mémoire : 216 à 220 Mo puis 209 à 211 Mo). Doublons : 1 000 RW2 analysés en 4,1 s, puis 0,01 s les fois suivantes ; comparer 100 000 photos entre elles prend environ 4 s, d'après une mesure sur 2 000. Noter puis tourner 33 photos dans leurs fichiers, vérifications comprises : 1,8 s.
+
+V0.7, 23 décembre 2026, face à la V0.6 dans les mêmes conditions : aucun écart au-delà des variations (indexation : 1,17 à 1,18 s puis 1,12 à 1,18 s ; mémoire : 219 à 223 Mo puis 213 à 215 Mo ; défilement de 100 000 photos : 2,4 à 2,6 ms puis 2,3 à 2,5 ms en médiane). Le défilement était à 1,2 ms la veille : c'est la machine qui était plus lente ce jour-là, pour les deux versions.
 
 ## Limites connues
 

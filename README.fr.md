@@ -6,7 +6,7 @@ ShelfCraft est une application native de bibliothèque photo, écrite surtout en
 
 *[Read in English](README.md)*
 
-Version 0.6.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
+Version 0.7.0. Projet indépendant, dans les conventions de la suite ArtCraft, non affilié à ArtCraft.
 
 ---
 
@@ -241,7 +241,7 @@ Pour la lancer sans la fabriquer : `cargo run --release`. `packaging/macos/relea
 
 ## Brancher Claude (MCP)
 
-ShelfCraft contient un serveur MCP : Claude peut chercher vos photos, les voir en basse définition et les noter dans l'app ouverte, sous vos yeux.
+ShelfCraft contient un serveur MCP : Claude peut chercher vos photos, les voir en basse définition, les trier et les ranger dans l'app ouverte, sous vos yeux.
 
 ### Le plus simple
 
@@ -279,43 +279,126 @@ Puis, dans Claude Code, `/mcp` doit montrer `shelfcraft`.
 
 ### Ce que l'agent peut faire
 
-| Outil | Rôle |
-|---|---|
-| `get_library` | disques, dossiers, boîtiers, objectifs, mots-clés |
-| `search_photos` | chercher et filtrer, avec les critères de la barre de filtres |
-| `get_photos` | toutes les métadonnées d'une photo |
-| `view_photos` | voir les photos en basse définition |
-| `mark_photos` | note, drapeau, couleur, mots-clés, rotation |
-| `list_collections` | collections et critères des dynamiques |
-| `edit_collection` | créer ou modifier un album, un ensemble, une collection dynamique |
-| `fill_collection` | ajouter des photos à un album, ou les en retirer |
-| `delete_collection` | proposer une suppression, que vous acceptez ou refusez dans l'app |
-| `stack_photos` | empiler, défaire, ouvrir, fermer, choisir la couverture |
-| `save_metadata` | écrire les XMP en attente |
-| `list_volumes` | cartes et disques branchés |
-| `read_volume` | contenu d'une carte ou d'un dossier, avant l'import |
-| `import_photos` | proposer un import, que vous acceptez ou refusez dans l'app |
-| `import_status` | réponse, avancement et historique des imports |
-| `list_rule_sets` | jeux de règles enregistrés |
-| `save_rule_set` | créer ou modifier un jeu de règles |
-| `simulate_rules` | simuler un rangement par règles |
-| `simulate_move` | simuler un rangement choisi photo par photo |
-| `read_simulation` | lire une simulation, page par page |
-| `apply_simulation` | proposer d'appliquer un rangement ou un renommage, ce que vous acceptez ou refusez dans l'app |
-| `simulate_rename` | simuler un renommage par lots |
-| `rotate_files` | proposer de corriger l'orientation de photos |
-| `find_duplicates` | chercher les doublons et lire les groupes |
-| `resolve_duplicates` | proposer la Corbeille, ou marquer rejetées |
-| `list_operations` | réponse, avancement et journal des opérations |
-| `undo_operation` | proposer d'annuler une opération |
-| `list_frame_presets` | modèles et préréglages de cadre |
-| `preview_frame` | voir une photo encadrée, sans rien écrire |
-| `save_frame_preset` | créer ou remplacer un préréglage de cadre |
-| `make_frames` | proposer un export de cadres, que vous acceptez ou refusez dans l'app |
-| `frames_status` | réponse, avancement et fichiers créés |
-| `undo` | annuler la dernière modification, si elle vient d'un agent |
+Vous choisissez jusqu'où vont les agents dans « Préférences › Agents IA (MCP) » :
 
-Un agent ne peut ni déplacer, ni renommer, ni modifier, ni jeter une photo sans votre accord dans l'app ; les imports et les cadres le demandent aussi. Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf ce qui demande votre accord.
+| Niveau | Ce qu'il permet |
+|---|---|
+| Lecture seule | chercher, voir, simuler |
+| Non destructif | aussi noter, trier, organiser en collections ; rien dans les fichiers photo |
+| Tout | aussi importer, déplacer, renommer, réécrire, encadrer et mettre à la Corbeille |
+
+Le signe ✋ marque ce qui attend votre accord dans l'app, à chaque fois. La fenêtre montre ce qui va changer, et la touche Entrée ne suffit pas à accepter. La case « Faire confiance pour cette session » évite les questions suivantes, pour cet agent et jusqu'à la fermeture de ShelfCraft.
+
+Entre parenthèses, le niveau d'un outil quand il diffère de celui de son groupe.
+
+**Chercher et voir** (niveau lecture seule)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `get_library` | disques, dossiers, boîtiers, objectifs, mots-clés | « Qu'y a-t-il dans ma bibliothèque ? » |
+| `get_statistics` | photos par boîtier, année, mois, note… | « Combien de photos par an avec le Lumix ? » |
+| `search_photos` | chercher et filtrer, avec les critères de la barre de filtres | « Trouve les 4 étoiles de novembre. » |
+| `get_photos` | toutes les métadonnées d'une photo | « À quelle vitesse a été prise celle-ci ? » |
+| `contact_sheet` | jusqu'à 30 vignettes en une image | « Repère les séries dans ce dossier. » |
+| `view_photos` | voir des photos en basse définition, jusqu'à 1 600 pixels | « Laquelle de ces trois est la plus nette ? » |
+| `get_selection` | ce que vous regardez et avez sélectionné | « Que penses-tu de ces photos ? » |
+
+**Montrer et trier** (niveau non destructif)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `show_photos` | afficher des photos dans l'app | « Montre-moi les plus nettes. » |
+| `mark_photos` | note, drapeau, couleur, mots-clés, rotation | Mets 4 étoiles et « Lieu\|Paris ». |
+| `save_metadata` | écrire les XMP en attente | « Enregistre les métadonnées. » |
+| `stack_photos` | empiler, défaire, ouvrir, fermer, choisir la couverture | « Empile cette rafale. » |
+| `set_preferences` | langue, thème, tri, affichage | « Passe en thème clair. » |
+
+**Collections** (niveau non destructif)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `list_collections` | collections et critères des dynamiques (lecture) | « Quelles collections ai-je ? » |
+| `edit_collection` | créer ou modifier un album, un ensemble, une collection dynamique | « Crée une collection des 5 étoiles de 2026. » |
+| `fill_collection` | ajouter des photos à un album, ou les en retirer | Ajoute-les à « Portfolio ». |
+| `delete_collection` | supprimer une collection ✋ | Supprime « Essais ». |
+
+**Dossiers et disques** (niveau non destructif)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `add_folder` | suivre un dossier ✋ | « Ajoute mon dossier Photos. » |
+| `remove_folder` | ne plus suivre un dossier ✋ | Retire « Archives ». |
+| `relocate_folder` | indiquer où un dossier a été déplacé ✋ | « J'ai déplacé Vosges sur le SSD. » |
+| `refresh_folders` | relire les dossiers | « Actualise les dossiers. » |
+| `forget_missing` | oublier des photos dont le fichier n'existe plus ✋ | « Oublie les photos manquantes. » |
+| `list_volumes` | cartes et disques branchés (lecture) | « Quelle carte est branchée ? » |
+| `eject_volume` | éjecter une carte ou un disque ✋ (fichiers) | « Éjecte la carte. » |
+
+**Importer** (niveau tout)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `read_volume` | contenu d'une carte ou d'un dossier (lecture) | « Combien de nouvelles photos sur la carte ? » |
+| `import_photos` | importer ✋ | « Importe celles d'hier dans Photos/2026. » |
+| `import_status` | réponse, avancement et historique (lecture) | « L'import est-il fini ? » |
+
+**Ranger, renommer, réécrire** (niveau tout)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `list_rule_sets` | jeux de règles enregistrés (lecture) | « Montre mes règles. » |
+| `save_rule_set` | créer ou modifier un jeu de règles (non destructif) | « Écris une règle par année et par boîtier. » |
+| `delete_rule_set` | supprimer un jeu de règles ✋ (non destructif) | Supprime la règle « Essai ». |
+| `simulate_rules` | simuler un rangement par règles (lecture) | « Où iraient les photos de cet import ? » |
+| `simulate_move` | simuler un rangement photo par photo (lecture) | « Sépare portraits et paysages. » |
+| `simulate_rename` | simuler un renommage (lecture) | « Renomme en {date}_{compteur}. » |
+| `read_simulation` | lire une simulation, page par page (lecture) | « Montre les conflits. » |
+| `apply_simulation` | appliquer un rangement ou un renommage ✋ | « Vas-y, applique. » |
+| `rotate_files` | corriger l'orientation dans les fichiers ✋ | « Redresse ces photos. » |
+| `write_notes_to_files` | écrire les notes dans les photos ✋ | « Écris mes étoiles dans les JPEG. » |
+| `find_duplicates` | chercher les doublons et lire les groupes (lecture) | « Ai-je des doublons ? » |
+| `resolve_duplicates` | mettre à la Corbeille ✋, ou marquer rejetées (non destructif) | « Garde le RAW, jette les copies. » |
+| `list_operations` | réponse, avancement et journal (lecture) | « Qu'est-ce qui a été déplacé hier ? » |
+| `undo_operation` | annuler une opération sur les fichiers ✋ | « Remets tout à sa place. » |
+
+**Cadres** (niveau tout)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `list_frame_presets` | modèles et préréglages (lecture) | « Quels cadres ai-je ? » |
+| `preview_frame` | voir une photo encadrée (lecture) | « Montre-la en polaroid. » |
+| `save_frame_preset` | créer ou remplacer un préréglage (non destructif) | Enregistre ce cadre sous « Site ». |
+| `delete_frame_preset` | supprimer un préréglage ✋ (non destructif) | Supprime le cadre « Essai ». |
+| `make_frames` | exporter des images encadrées ✋ | « Encadre mes 5 étoiles pour Instagram. » |
+| `frames_status` | réponse, avancement et fichiers créés (lecture) | « L'export est-il fini ? » |
+
+**Suivi** (niveau non destructif)
+
+| Outil | Rôle | Exemple de demande |
+|---|---|---|
+| `get_preferences` | préférences et droits des agents (lecture) | « Qu'as-tu le droit de faire ? » |
+| `list_activity` | ce que les agents ont fait (lecture) | « Qu'as-tu changé aujourd'hui ? » |
+| `undo_action` | annuler une action précise, même ancienne | « Annule seulement les mots-clés. » |
+| `stop_action` | arrêter ce qui tourne | « Arrête la recherche de doublons. » |
+| `undo` | annuler la dernière modification, si elle vient d'un agent | « Annule. » |
+**Ressources** : l'agent peut aussi lire `shelfcraft://library`, `statistics`, `collections`, `rules`, `frames` et `activity`.
+
+**Demandes toutes prêtes** (prompts MCP) : « Trier une carte », « Préparer une sélection pour un client », « Encadrer les 5 étoiles ». Dans Claude Code, tapez `/mcp__shelfcraft__` pour les voir.
+
+**Limites** : 500 photos par page de recherche, 30 vignettes par planche, 12 aperçus par appel (4 au-delà de 1 024 pixels).
+
+### Suivre et annuler
+
+Le panneau « Activité des agents » (menu « Affichage › Panneaux ») montre chaque action : l'heure, l'agent, les photos, votre réponse. Un clic affiche les photos concernées. La flèche annule une action, même si d'autres ont suivi ; « Tout annuler » défait toute une session. Ce que vous avez changé depuis est gardé.
+
+À savoir :
+
+- Voir des photos y est inscrit aussi : ces aperçus partent vers le service d'IA de l'agent.
+- Le panneau garde les 2 000 dernières actions. Après un redémarrage de l'app, seules les opérations sur les fichiers s'annulent encore.
+- Les photos importées et les images encadrées restent : ce sont de nouveaux fichiers.
+- Par ces outils, un agent ne peut ni changer ses propres droits, ni se faire confiance lui-même.
+
+Le canal entre l'agent et l'app est local (`127.0.0.1`) et protégé par un jeton. `ShelfCraft mcp --headless` fait marcher les outils sans ouvrir l'app, sauf ce qui demande votre accord.
 
 ## Confidentialité
 
